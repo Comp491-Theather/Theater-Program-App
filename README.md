@@ -1,3 +1,12 @@
-## Documentation
+# Theater-Program-App
 
-- [Backend plan](docs/backend/README.md) — stack, data model, API spec, and delivery plan.
+A theater audition and event app for COMP 490/491.
+
+## Backend
+
+FastAPI service in `backend/`.
+
+```bash
+cd backend
+pip install -r requirements.txt
+uvicorn main:app --reload
