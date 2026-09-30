@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import * as Location from "expo-location";
+import Constants from "expo-constants";
+
+const host =
+  Platform.OS === "web" ? "localhost" : Constants.expoConfig?.hostUri?.split(":")[0];
+const API_URL = `http://${host}:8000`;
 
 export default function NearbyEventsScreen() {
   const [events, setEvents] = useState<any[]>([]);
@@ -9,7 +14,7 @@ export default function NearbyEventsScreen() {
 
   useEffect(() => {
     (async () => {
-      let url = "http://localhost:8000/events";
+            let url = `${API_URL}/events`;
 
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === "granted") {
