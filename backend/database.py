@@ -4,80 +4,100 @@ import sqlite3
 connection = sqlite3.connect("theater.db") 
 cursor = connection.cursor()
 
-#creates user table
+cursor.execute("PRAGMA foreign_keys = ON;")
+
+#USERS TABLE
 cursor.execute('''CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
+    email TEXT UNIQUE NOT NULL,
     age INTEGER NOT NULL,
     location TEXT,
     acting_skill INTEGER,
     vocal_skill INTEGER,
-    role_interests TEXT
+    role_interests TEXT,
+    UNIQUE(name, age, location)
 )
     ''')
 
-#creates auditions table
+#AUDITIONS TABLE
 cursor.execute('''CREATE TABLE IF NOT EXISTS auditions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     audition_name TEXT NOT NULL,
     audition_date TEXT NOT NULL,
     role TEXT NOT NULL,
-    location TEXT
+    location TEXT,
+    UNIQUE(audition_name, audition_date, role, location)
 )
     ''')
 
-#creates applications table
+#APPLICATIONS TABLE
 cursor.execute('''CREATE TABLE IF NOT EXISTS applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     audition_id INTEGER NOT NULL,
     application_date TEXT NOT NULL,
     status TEXT DEFAULT 'pending',
+    UNIQUE(user_id, audition_id),
     FOREIGN KEY (user_id) REFERENCES users (id),
     FOREIGN KEY (audition_id) REFERENCES auditions (id)
 )
     ''')
 
-#creates skills table
+#SKILLS TABLE
 cursor.execute('''CREATE TABLE IF NOT EXISTS skills (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     skill_name TEXT NOT NULL,
     skill_level INTEGER NOT NULL,
+    UNIQUE(user_id, skill_name),
     FOREIGN KEY (user_id) REFERENCES users (id)
 )
     ''')
 
-#creates roles table
+#ROLES TABLE
 cursor.execute('''CREATE TABLE IF NOT EXISTS roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     role_name TEXT NOT NULL,
     description TEXT,
-    required_skills TEXT
+    required_skills TEXT,
+    UNIQUE(role_name)
 )
     ''')
 
-#creates/ connects auditions to roles table
+#AUDITION_ROLES TABLE (links auditions and roles)
 cursor.execute('''CREATE TABLE IF NOT EXISTS audition_roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     audition_id INTEGER NOT NULL,
     role_id INTEGER NOT NULL,
+    UNIQUE(audition_id, role_id),
     FOREIGN KEY (audition_id) REFERENCES auditions (id),
     FOREIGN KEY (role_id) REFERENCES roles (id)
 )
     ''')
 
-#creates saved auditions table
+#SAVED_AUDITIONS TABLE (links users and auditions they saved)
 cursor.execute('''CREATE TABLE IF NOT EXISTS saved_auditions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     audition_id INTEGER NOT NULL,
+    UNIQUE(user_id, audition_id),
     FOREIGN KEY (user_id) REFERENCES users (id),
     FOREIGN KEY (audition_id) REFERENCES auditions (id)
 )
     ''')
 
+
+#prevents duplicate users 
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_auditions_unique ON auditions (audition_name, audition_date, role, location)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_unique ON applications (user_id, audition_id)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_auditions_unique ON saved_auditions (user_id, audition_id)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_roles_unique ON roles (role_name)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_unique ON skills (user_id, skill_name)''')
+cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_audition_roles_unique ON audition_roles (audition_id, role_id)''')
+
+#save changes and close connection
 connection.commit()
 print("All tables created successfully.")
 connection.close()
