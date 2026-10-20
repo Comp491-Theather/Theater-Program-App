@@ -1,94 +1,129 @@
-import { useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import * as Location from "expo-location";
 import Constants from "expo-constants";
+import * as Location from "expo-location";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-const host =
-  Platform.OS === "web" ? "localhost" : Constants.expoConfig?.hostUri?.split(":")[0];
+import { Chip } from "../components/chip";
+import { EmptyState } from "../components/empty-state";
+import { ErrorState } from "../components/error-state";
+import { EventCard } from "../components/event-card";
+import { TextField } from "../components/text-field";
+import { colors, space, text } from "../theme";
+import { TheaterEvent } from "../types";
+
+// In the browser the backend is on localhost. On a phone, use the laptop
+// address Expo is already connected to.
+const host = Platform.OS === "web" ? "localhost" : Constants.expoConfig?.hostUri?.split(":")[0];
 const API_URL = `http://${host}:8000`;
 
+const GENRES = [
+  { label: "All", value: null },
+  { label: "Comedy", value: "comedy" },
+  { label: "Drama", value: "drama" },
+  { label: "Musical", value: "musical" },
+];
+
 export default function NearbyEventsScreen() {
-  const [events, setEvents] = useState<any[]>([]);
+  const [events, setEvents] = useState<TheaterEvent[]>([]);
   const [query, setQuery] = useState("");
   const [genre, setGenre] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-            let url = `${API_URL}/events`;
+  const loadEvents = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
 
+    let url = `${API_URL}/events`;
+
+    // Location is optional. If it's off or fails, we still show events.
+    try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === "granted") {
         const pos = await Location.getCurrentPositionAsync();
         url += `?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`;
       }
+    } catch {
+      // Keep going without location.
+    }
 
+    try {
       const res = await fetch(url);
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
       setEvents(await res.json());
-    })();
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Search (step 5) and genre filter (step 6)
+  useEffect(() => {
+    loadEvents();
+  }, [loadEvents]);
+
+  // Search and genre filter
   const shown = events.filter(
     (event) =>
       event.title.toLowerCase().includes(query.toLowerCase()) &&
       (genre === null || event.genre === genre)
   );
 
+  const filtersOn = query !== "" || genre !== null;
+
   return (
-    <ScrollView style={{ flex: 1, padding: 24 }}>
-      <Text style={{ fontSize: 28, fontWeight: "bold" }}>Nearby events</Text>
+    <SafeAreaView style={styles.safe} edges={["top"]}>
+      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+        <Text style={text.title}>Nearby events</Text>
 
-      <TextInput
-        placeholder="Search events"
-        value={query}
-        onChangeText={setQuery}
-        style={{ marginTop: 12, padding: 12, borderWidth: 1, borderColor: "#ccc", borderRadius: 10 }}
-      />
+        <TextField
+          label="Search events"
+          placeholder="Title, venue, or show"
+          value={query}
+          onChangeText={setQuery}
+        />
 
-      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-        {[null, "comedy", "drama", "musical"].map((g) => (
-          <Pressable
-            key={g ?? "all"}
-            onPress={() => setGenre(g)}
-            style={{
-              paddingVertical: 6,
-              paddingHorizontal: 14,
-              borderRadius: 20,
-              borderWidth: 1,
-              borderColor: "#ccc",
-              backgroundColor: genre === g ? "#222" : "white",
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          {GENRES.map((g) => (
+            <Chip key={g.label} label={g.label} selected={genre === g.value} onPress={() => setGenre(g.value)} />
+          ))}
+        </ScrollView>
+
+        {loading ? (
+          <ActivityIndicator size="large" color={colors.bulb} style={styles.loading} />
+        ) : failed ? (
+          <ErrorState
+            title="Can't load events"
+            message="The server didn't respond. Check your connection, then try again."
+            onRetry={loadEvents}
+          />
+        ) : shown.length === 0 ? (
+          <EmptyState
+            title="Lights out"
+            message={filtersOn ? "No events match. Try a different search or filter." : "No upcoming events yet."}
+            actionLabel={filtersOn ? "Clear search and filters" : undefined}
+            onAction={() => {
+              setQuery("");
+              setGenre(null);
             }}
-          >
-            <Text style={{ color: genre === g ? "white" : "black" }}>{g ?? "All"}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {shown.length === 0 && (
-        <Text style={{ marginTop: 20, color: "#666" }}>
-          No events match. Try a different search or filter.
-        </Text>
-      )}
-
-      {shown.map((event) => (
-        <View
-          key={event.id}
-          style={{
-            marginTop: 12,
-            padding: 14,
-            borderWidth: 1,
-            borderColor: "#ddd",
-            borderRadius: 12,
-          }}
-        >
-          <Text style={{ fontSize: 17, fontWeight: "bold" }}>{event.title}</Text>
-          <Text>{event.venue_name}</Text>
-          <Text>{new Date(event.starts_at).toLocaleDateString()}</Text>
-          {event.distance_km != null && (
-            <Text>{(event.distance_km / 1.609).toFixed(1)} mi away</Text>
-          )}
-        </View>
-      ))}
-    </ScrollView>
+          />
+        ) : (
+          <View style={styles.list}>
+            {shown.map((event) => (
+              <EventCard key={event.id} event={event} />
+            ))}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.background },
+  page: { padding: space.xl, gap: space.lg, width: "100%", maxWidth: 600, alignSelf: "center" },
+  chips: { gap: space.sm },
+  list: { gap: space.md },
+  loading: { marginTop: space.xxl },
+});
