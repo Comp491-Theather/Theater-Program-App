@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 
-import { colors, fonts, radius, space } from "../theme";
+import { fonts, radius, space, ThemeColors } from "../theme";
+import { useThemedStyles } from "../theme-context";
 import { Button } from "./button";
 
 type EmptyStateProps = {
@@ -12,6 +13,8 @@ type EmptyStateProps = {
 };
 
 export function EmptyState({ title, message, actionLabel, onAction }: EmptyStateProps) {
+  const styles = useThemedStyles(makeStyles);
+
   return (
     <View style={styles.box}>
       <Text style={styles.title}>{title}</Text>
@@ -21,15 +24,16 @@ export function EmptyState({ title, message, actionLabel, onAction }: EmptyState
   );
 }
 
-const styles = StyleSheet.create({
-  box: {
-    backgroundColor: colors.card,
-    borderRadius: radius.panel,
-    paddingVertical: 26,
-    paddingHorizontal: 20,
-    alignItems: "center",
-    gap: space.md,
-  },
-  title: { fontFamily: fonts.extrabold, fontSize: 22, color: colors.text, textAlign: "center" },
-  message: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: colors.textMuted, textAlign: "center" },
-});
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    box: {
+      backgroundColor: c.card,
+      borderRadius: radius.panel,
+      paddingVertical: 26,
+      paddingHorizontal: 20,
+      alignItems: "center",
+      gap: space.md,
+    },
+    title: { fontFamily: fonts.extrabold, fontSize: 22, color: c.text, textAlign: "center" },
+    message: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: c.textMuted, textAlign: "center" },
+  });
