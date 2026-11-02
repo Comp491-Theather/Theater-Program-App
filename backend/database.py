@@ -1,13 +1,27 @@
 import sqlite3 
+from pathlib import Path
 
-#creates a database and its connection 
-connection = sqlite3.connect("theater.db") 
-cursor = connection.cursor()
+#get location of the current file
+BASE_DIR = Path(__file__).resolve().parent
 
-cursor.execute("PRAGMA foreign_keys = ON;")
+#locate existing database file
+DATABASE_PATH = BASE_DIR / "theater.db"
 
-#USERS TABLE
-cursor.execute('''CREATE TABLE IF NOT EXISTS users (
+#creates reusable database connection 
+def get_connection():
+    connection = sqlite3.connect(DATABASE_PATH)
+    connection.row_factory = sqlite3.Row  # This allows us to access columns by name
+    connection.execute("PRAGMA foreign_keys = ON;")
+    return connection
+
+#creates the database and tables if they don't exist
+def initialize_database():
+    connection = get_connection()
+    cursor = connection.cursor()
+    
+
+    #USERS TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
@@ -20,8 +34,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS users (
 )
     ''')
 
-#AUDITIONS TABLE
-cursor.execute('''CREATE TABLE IF NOT EXISTS auditions (
+    #AUDITIONS TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS auditions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     audition_name TEXT NOT NULL,
     audition_date TEXT NOT NULL,
@@ -31,8 +45,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS auditions (
 )
     ''')
 
-#APPLICATIONS TABLE
-cursor.execute('''CREATE TABLE IF NOT EXISTS applications (
+    #APPLICATIONS TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     audition_id INTEGER NOT NULL,
@@ -44,8 +58,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS applications (
 )
     ''')
 
-#SKILLS TABLE
-cursor.execute('''CREATE TABLE IF NOT EXISTS skills (
+    #SKILLS TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS skills (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     skill_name TEXT NOT NULL,
@@ -55,8 +69,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS skills (
 )
     ''')
 
-#ROLES TABLE
-cursor.execute('''CREATE TABLE IF NOT EXISTS roles (
+    #ROLES TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     role_name TEXT NOT NULL,
     description TEXT,
@@ -65,8 +79,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS roles (
 )
     ''')
 
-#AUDITION_ROLES TABLE (links auditions and roles)
-cursor.execute('''CREATE TABLE IF NOT EXISTS audition_roles (
+    #AUDITION_ROLES TABLE (links auditions and roles)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS audition_roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     audition_id INTEGER NOT NULL,
     role_id INTEGER NOT NULL,
@@ -76,8 +90,8 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS audition_roles (
 )
     ''')
 
-#SAVED_AUDITIONS TABLE (links users and auditions they saved)
-cursor.execute('''CREATE TABLE IF NOT EXISTS saved_auditions (
+    #SAVED_AUDITIONS TABLE (links users and auditions they saved)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS saved_auditions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     audition_id INTEGER NOT NULL,
@@ -86,18 +100,38 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS saved_auditions (
     FOREIGN KEY (audition_id) REFERENCES auditions (id)
 )
     ''')
+    
+    #EVENTS TABLE
+    cursor.execute('''CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    location TEXT,
+    genre TEXT,
+    starts_at TEXT NOT NULL,
+    venue_name TEXT,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    description TEXT,
+    is_paid INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+)
+    ''')
 
-
-#prevents duplicate users 
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_auditions_unique ON auditions (audition_name, audition_date, role, location)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_unique ON applications (user_id, audition_id)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_auditions_unique ON saved_auditions (user_id, audition_id)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_roles_unique ON roles (role_name)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_unique ON skills (user_id, skill_name)''')
-cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_audition_roles_unique ON audition_roles (audition_id, role_id)''')
+    #prevents duplicate users 
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_auditions_unique ON auditions (audition_name, audition_date, role, location)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_unique ON applications (user_id, audition_id)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_saved_auditions_unique ON saved_auditions (user_id, audition_id)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_roles_unique ON roles (role_name)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_unique ON skills (user_id, skill_name)''')
+    cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_audition_roles_unique ON audition_roles (audition_id, role_id)''')
 
 #save changes and close connection
-connection.commit()
-print("All tables created successfully.")
-connection.close()
+    connection.commit()
+    connection.close()
+
+#run database initialization when the module is imported
+if __name__ == "__main__":
+    initialize_database()
+    print("Database initialized successfully.")

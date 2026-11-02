@@ -10,6 +10,7 @@ Run it:
 Then open http://127.0.0.1:8000/docs for interactive API documentation.
 """
 
+from asyncio import events
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from math import asin, cos, radians, sin, sqrt
@@ -18,8 +19,10 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from database import get_connection, initialize_database
 
 app = FastAPI(title="Theater Program App API", version="0.1.0")
+initialize_database()  # ensure the database is ready before any requests are handled
 
 # The Expo dev server runs on a different origin, so the browser needs this.
 app.add_middleware(
@@ -64,7 +67,7 @@ class EventIn(BaseModel):
 class EventOut(EventIn):
     """What the API sends back: everything above, plus server-set fields."""
 
-    id: UUID
+    id: int|None = None
     created_at: datetime
     # Only set when the request included lat/lon, so the app never has to do
     # its own distance math.
@@ -75,7 +78,78 @@ class EventOut(EventIn):
 
 # Swap this for a real database later. Keeping reads and writes in one place
 # means only this section changes when that happens.
-EVENTS: dict[UUID, EventOut] = {}
+def save_event(event: EventOut) -> None:
+    """Save an event to the SQLite database."""
+
+    connection = get_connection()
+
+    try:
+        connection.execute(
+            """
+            INSERT INTO events (
+                title, description, event_type, genre,
+                starts_at, venue_name, lat, lon, is_paid, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event.title,
+                event.description,
+                event.event_type.value,
+                event.genre.value if event.genre else None,
+                event.starts_at.isoformat(),
+                event.venue_name,
+                event.lat,
+                event.lon,
+                int(event.is_paid),
+                event.created_at.isoformat(),
+            ),
+        )
+
+        connection.commit()
+
+        event.id = connection.execute(
+            "SELECT last_insert_rowid()"
+        ).fetchone()[0]
+
+    finally:
+        connection.close()
+
+
+
+def get_all_events() -> list[EventOut]:
+    """Retrieve all events from SQLite database."""
+
+    connection = get_connection()
+
+    try:
+        rows = connection.execute(
+            "SELECT * FROM events"
+        ).fetchall()
+
+        events = []
+
+        for row in rows:
+            events.append(
+                EventOut(
+                    id=(row["id"]),
+                    title=row["title"],
+                    description=row["description"],
+                    event_type=EventType(row["event_type"]),
+                    genre=Genre(row["genre"]) if row["genre"] else None,
+                    starts_at=datetime.fromisoformat(row["starts_at"]),
+                    venue_name=row["venue_name"],
+                    lat=row["lat"],
+                    lon=row["lon"],
+                    is_paid=bool(row["is_paid"]),
+                    created_at=datetime.fromisoformat(row["created_at"]),
+                )
+            )
+
+        return events
+
+    finally:
+        connection.close()
 
 
 def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -90,6 +164,10 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 def seed() -> None:
     """A few events so the app has something to show on first run."""
+
+    if get_all_events():
+        return
+
     samples = [
         ("Into the Woods - Open Call", EventType.AUDITION, Genre.MUSICAL,
          14, "Lyric Hall", 41.3083, -72.9279, True),
@@ -100,10 +178,9 @@ def seed() -> None:
         ("Stage Combat Intensive", EventType.CLASS, Genre.OTHER,
          30, "Middletown Arts Center", 41.5500, -72.6500, False),
     ]
+
     for title, etype, genre, days, venue, lat, lon, paid in samples:
-        event_id = uuid4()
-        EVENTS[event_id] = EventOut(
-            id=event_id,
+        event = EventOut(
             title=title,
             event_type=etype,
             genre=genre,
@@ -115,8 +192,11 @@ def seed() -> None:
             created_at=datetime.now(UTC),
         )
 
+        save_event(event)
+
 
 seed()
+
 
 
 # --- endpoints ----------------------------------------------------------------
@@ -144,7 +224,7 @@ def list_events(
     """
     results: list[EventOut] = []
 
-    for event in EVENTS.values():
+    for event in get_all_events():
         if event.starts_at < datetime.now(UTC):
             continue  # hide events that have already happened
         if genre is not None and event.genre != genre:
@@ -173,8 +253,34 @@ def list_events(
 
 
 @app.get("/events/{event_id}", response_model=EventOut)
-def get_event(event_id: UUID) -> EventOut:
-    event = EVENTS.get(event_id)
+def get_event(event_id: int) -> EventOut:
+    connection = get_connection()
+    try:
+        row = connection.execute(
+            "SELECT * FROM events WHERE id = ?", (event_id,)
+        ).fetchone()
+
+        if row is None:
+            raise HTTPException(status_code=404, detail="No event with that id.")
+
+        event = EventOut(
+            id=row["id"],
+            title=row["title"],
+            description=row["description"],
+            event_type=EventType(row["event_type"]),
+            genre=Genre(row["genre"]) if row["genre"] else None,
+            starts_at=datetime.fromisoformat(row["starts_at"]),
+            venue_name=row["venue_name"],
+            lat=row["lat"],
+            lon=row["lon"],
+            is_paid=bool(row["is_paid"]),
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )
+        
+        return event
+    finally:
+        connection.close()
+        
     if event is None:
         raise HTTPException(status_code=404, detail="No event with that id.")
     return event
@@ -186,9 +292,8 @@ def create_event(payload: EventIn) -> EventOut:
         raise HTTPException(status_code=400, detail="An event cannot start in the past.")
 
     event = EventOut(
-        id=uuid4(),
         created_at=datetime.now(UTC),
         **payload.model_dump(),
     )
-    EVENTS[event.id] = event
+    save_event(event)
     return event
