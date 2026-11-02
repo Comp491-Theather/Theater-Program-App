@@ -39,11 +39,31 @@ def initialize_database():
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     audition_name TEXT NOT NULL,
     audition_date TEXT NOT NULL,
-    role TEXT NOT NULL,
+    role TEXT NOT NULL, 
     location TEXT,
+    role_type TEXT,
+    required_skills TEXT DEFAULT '[]',
+    application_deadline TEXT,
     UNIQUE(audition_name, audition_date, role, location)
 )
     ''')
+    
+    existing_columns = {
+        row["name"]
+        for row in cursor.execute("PRAGMA table_info(auditions)").fetchall()
+    }
+
+    new_columns = {
+        "role_type": "TEXT",
+        "required_skills": "TEXT DEFAULT '[]'",
+        "application_deadline": "TEXT",
+    }
+
+    for column_name, column_type in new_columns.items():
+        if column_name not in existing_columns:
+            cursor.execute(
+                f"ALTER TABLE auditions ADD COLUMN {column_name} {column_type}"
+            )
 
     #APPLICATIONS TABLE
     cursor.execute('''CREATE TABLE IF NOT EXISTS applications (
