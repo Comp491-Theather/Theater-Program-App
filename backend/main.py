@@ -162,42 +162,72 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return round(2 * 6371 * asin(sqrt(a)), 2)
 
 
+
 def seed() -> None:
-    """A few events so the app has something to show on first run."""
+    """Insert sample events only when the database is empty."""
 
-    if get_all_events():
-        return
+    connection = get_connection()
 
-    samples = [
-        ("Into the Woods - Open Call", EventType.AUDITION, Genre.MUSICAL,
-         14, "Lyric Hall", 41.3083, -72.9279, True),
-        ("Our Town - Auditions", EventType.AUDITION, Genre.DRAMA,
-         21, "Hartford Stage Annex", 41.7658, -72.6734, False),
-        ("Improv Jam - Drop In", EventType.WORKSHOP, Genre.COMEDY,
-         3, "The Breakroom", 41.3120, -72.9250, False),
-        ("Stage Combat Intensive", EventType.CLASS, Genre.OTHER,
-         30, "Middletown Arts Center", 41.5500, -72.6500, False),
-    ]
+    try:
+        # Prevent two startup processes from seeding simultaneously.
+        connection.execute("BEGIN IMMEDIATE")
 
-    for title, etype, genre, days, venue, lat, lon, paid in samples:
-        event = EventOut(
-            title=title,
-            event_type=etype,
-            genre=genre,
-            starts_at=datetime.now(UTC) + timedelta(days=days),
-            venue_name=venue,
-            lat=lat,
-            lon=lon,
-            is_paid=paid,
-            created_at=datetime.now(UTC),
-        )
+        # Check whether events already exist.
+        existing_events = connection.execute(
+            "SELECT 1 FROM events LIMIT 1"
+        ).fetchone()
 
-        save_event(event)
+        if existing_events:
+            connection.commit()
+            return
+
+        samples = [
+            ("Into the Woods - Open Call", EventType.AUDITION, Genre.MUSICAL,
+             14, "Lyric Hall", 41.3083, -72.9279, True),
+            ("Our Town - Auditions", EventType.AUDITION, Genre.DRAMA,
+             21, "Hartford Stage Annex", 41.7658, -72.6734, False),
+            ("Improv Jam - Drop In", EventType.WORKSHOP, Genre.COMEDY,
+             3, "The Breakroom", 41.3120, -72.9250, False),
+            ("Stage Combat Intensive", EventType.CLASS, Genre.OTHER,
+             30, "Middletown Arts Center", 41.5500, -72.6500, False),
+        ]
+
+        now = datetime.now(UTC)
+
+        for title, etype, genre, days, venue, lat, lon, paid in samples:
+            connection.execute(
+                """
+                INSERT INTO events (
+                    title, description, event_type, genre,
+                    starts_at, venue_name, lat, lon, is_paid, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    title,
+                    None,
+                    etype.value,
+                    genre.value,
+                    (now + timedelta(days=days)).isoformat(),
+                    venue,
+                    lat,
+                    lon,
+                    int(paid),
+                    now.isoformat(),
+                ),
+            )
+
+        connection.commit()
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 seed()
-
-
 
 # --- endpoints ----------------------------------------------------------------
 
