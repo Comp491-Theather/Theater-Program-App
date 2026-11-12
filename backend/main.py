@@ -20,6 +20,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from database import get_connection, initialize_database
+from Models.user import UserProfile, UserProfileUpdate
+from Services.user_service import get_user_profile, update_user_profile
 
 app = FastAPI(title="Theater Program App API", version="0.1.0")
 initialize_database()  # ensure the database is ready before any requests are handled
@@ -327,3 +329,27 @@ def create_event(payload: EventIn) -> EventOut:
     )
     save_event(event)
     return event
+
+@app.get("/users/{user_id}/profile", response_model=UserProfile)
+def read_user_profile(user_id: int):
+    profile = get_user_profile(user_id)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found"
+        )
+
+    return profile
+
+@app.patch("/users/{user_id}/profile", response_model=UserProfile)
+def edit_user_profile(user_id: int, updates: UserProfileUpdate):
+    profile = update_user_profile(user_id, updates)
+
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found"
+        )
+
+    return profile
