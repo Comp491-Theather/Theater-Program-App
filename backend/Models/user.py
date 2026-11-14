@@ -10,7 +10,7 @@ class UserProfile(BaseModel):
 
 
 class UserProfileUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1)
+    name: str = Field(default=None, min_length=1)
     skills: list[str] | None = None
     interests: list[str] | None = None
     home_location: str | None = None
