@@ -11,11 +11,25 @@ type TextFieldProps = TextInputProps & {
   hideLabel?: boolean;
   // Optional icon inside the box, e.g. "search".
   icon?: ComponentProps<typeof Ionicons>["name"];
+  // Small text under the box, e.g. "Like 7:30 PM".
+  hint?: string;
+  // Shown in the error color under the box, and outlines the box.
+  error?: string | null;
 };
 
 // A text box with a label. Accepts everything a normal TextInput
 // does (value, onChangeText, placeholder, ...).
-export function TextField({ label, hideLabel = false, icon, style, onFocus, onBlur, ...rest }: TextFieldProps) {
+export function TextField({
+  label,
+  hideLabel = false,
+  icon,
+  hint,
+  error,
+  style,
+  onFocus,
+  onBlur,
+  ...rest
+}: TextFieldProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [focused, setFocused] = useState(false);
@@ -27,6 +41,7 @@ export function TextField({ label, hideLabel = false, icon, style, onFocus, onBl
         {icon ? <Ionicons name={icon} size={18} color={colors.textDisabled} style={styles.icon} /> : null}
         <TextInput
           accessibilityLabel={label}
+          accessibilityHint={error ?? hint}
           placeholderTextColor={colors.textDisabled}
           {...rest}
           onFocus={(e) => {
@@ -37,9 +52,23 @@ export function TextField({ label, hideLabel = false, icon, style, onFocus, onBl
             setFocused(false);
             onBlur?.(e);
           }}
-          style={[styles.input, icon ? styles.withIcon : null, focused && styles.focused, style]}
+          style={[
+            styles.input,
+            icon ? styles.withIcon : null,
+            rest.multiline ? styles.multiline : null,
+            focused && styles.focused,
+            error ? styles.invalid : null,
+            style,
+          ]}
         />
       </View>
+      {error ? (
+        <Text style={styles.error} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : hint ? (
+        <Text style={styles.hint}>{hint}</Text>
+      ) : null}
     </View>
   );
 }
@@ -62,4 +91,8 @@ const makeStyles = (c: ThemeColors) =>
     },
     withIcon: { paddingLeft: 42 },
     focused: { borderColor: c.primary },
+    multiline: { minHeight: 110, paddingTop: 12, paddingBottom: 12, textAlignVertical: "top" },
+    invalid: { borderColor: c.error },
+    hint: { fontFamily: fonts.regular, fontSize: 13, color: c.textMuted },
+    error: { fontFamily: fonts.medium, fontSize: 13, color: c.errorText },
   });
