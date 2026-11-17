@@ -7,10 +7,12 @@ type ErrorStateProps = {
   title: string;
   message: string;
   onRetry?: () => void;
+  // Button text. Defaults to "Try again".
+  retryLabel?: string;
 };
 
 // The error color is reserved for errors, so this is the only component that uses it.
-export function ErrorState({ title, message, onRetry }: ErrorStateProps) {
+export function ErrorState({ title, message, onRetry, retryLabel = "Try again" }: ErrorStateProps) {
   const styles = useThemedStyles(makeStyles);
 
   return (
@@ -23,7 +25,7 @@ export function ErrorState({ title, message, onRetry }: ErrorStateProps) {
           onPress={onRetry}
           style={({ pressed }) => [styles.button, pressed && styles.pressed]}
         >
-          <Text style={styles.buttonLabel}>Try again</Text>
+          <Text style={styles.buttonLabel}>{retryLabel}</Text>
         </Pressable>
       ) : null}
     </View>

@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import Constants from "expo-constants";
 import * as Location from "expo-location";
+import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { describeError, getEvents } from "../../api";
 import { Chip } from "../../components/chip";
 import { EmptyState } from "../../components/empty-state";
 import { ErrorState } from "../../components/error-state";
@@ -13,12 +14,7 @@ import { SkeletonCard } from "../../components/skeleton-card";
 import { TextField } from "../../components/text-field";
 import { fonts, space, ThemeColors } from "../../theme";
 import { useTheme, useThemedStyles } from "../../theme-context";
-import { TheaterEvent } from "../../types";
-
-// In the browser the backend is on localhost. On a phone, use the laptop
-// address Expo is already connected to.
-const host = Platform.OS === "web" ? "localhost" : Constants.expoConfig?.hostUri?.split(":")[0];
-const API_URL = `http://${host}:8000`;
+import { EventQuery, TheaterEvent } from "../../types";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -38,16 +34,16 @@ export default function NearbyEventsScreen() {
   const [genre, setGenre] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [locating, setLocating] = useState(true);
   const [place, setPlace] = useState<string | null>(null);
 
   // quiet = true for pull-to-refresh, so the list stays on screen.
   const loadEvents = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
-    setFailed(false);
+    setError(null);
 
-    let url = `${API_URL}/events`;
+    const params: EventQuery = {};
 
     // Location is optional. If it's off or fails, we still show events.
     try {
@@ -55,7 +51,8 @@ export default function NearbyEventsScreen() {
       if (status === "granted") {
         const pos = await Location.getCurrentPositionAsync();
         const { latitude, longitude } = pos.coords;
-        url += `?lat=${latitude}&lon=${longitude}`;
+        params.lat = latitude;
+        params.lon = longitude;
 
         // Turn coordinates into a city name for the header. Doesn't block the list.
         Location.reverseGeocodeAsync({ latitude, longitude })
@@ -71,11 +68,9 @@ export default function NearbyEventsScreen() {
     }
 
     try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      setEvents(await res.json());
-    } catch {
-      setFailed(true);
+      setEvents(await getEvents(params));
+    } catch (err) {
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -84,6 +79,16 @@ export default function NearbyEventsScreen() {
   useEffect(() => {
     loadEvents();
   }, [loadEvents]);
+
+  // Open the event detail screen, passing along the distance we already know.
+  const openEvent = (event: TheaterEvent) =>
+    router.push({
+      pathname: "/event/[id]",
+      params: {
+        id: String(event.id),
+        ...(event.distance_km != null ? { distance_km: String(event.distance_km) } : {}),
+      },
+    });
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -156,12 +161,8 @@ export default function NearbyEventsScreen() {
               <SkeletonCard key={fade} fade={fade} />
             ))}
           </View>
-        ) : failed ? (
-          <ErrorState
-            title="Can't load events"
-            message="The server didn't respond. Check your connection, then try again."
-            onRetry={() => loadEvents()}
-          />
+        ) : error ? (
+          <ErrorState {...describeError(error)} onRetry={() => loadEvents()} />
         ) : shown.length === 0 ? (
           <EmptyState
             title="Lights out"
@@ -178,7 +179,7 @@ export default function NearbyEventsScreen() {
               <View style={styles.list}>
                 <Text style={styles.section}>This week</Text>
                 {soon.map((event) => (
-                  <EventCard key={event.id} event={event} />
+                  <EventCard key={event.id} event={event} onPress={() => openEvent(event)} />
                 ))}
               </View>
             ) : null}
@@ -186,7 +187,7 @@ export default function NearbyEventsScreen() {
               <View style={styles.list}>
                 <Text style={styles.section}>Later</Text>
                 {later.map((event) => (
-                  <EventCard key={event.id} event={event} />
+                  <EventCard key={event.id} event={event} onPress={() => openEvent(event)} />
                 ))}
               </View>
             ) : null}
