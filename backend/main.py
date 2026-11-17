@@ -16,7 +16,8 @@ from enum import StrEnum
 from math import asin, cos, radians, sin, sqrt
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+from Services.image_service import upload_image
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from database import get_connection, initialize_database
@@ -353,3 +354,20 @@ def edit_user_profile(user_id: int, updates: UserProfileUpdate):
         )
 
     return profile
+
+@app.post("/upload/image")
+def upload_event_image(file: UploadFile = File(...)):
+    if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Only JPG, PNG, and WebP images are allowed."
+        )
+
+    try:
+        image_url = upload_image(file.file)
+        return {"url": image_url}
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Image upload failed."
+        )
