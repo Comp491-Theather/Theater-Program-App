@@ -14,11 +14,12 @@ import { SkeletonCard } from "../../components/skeleton-card";
 import { TextField } from "../../components/text-field";
 import { fonts, space, ThemeColors } from "../../theme";
 import { useTheme, useThemedStyles } from "../../theme-context";
-import { EventQuery, TheaterEvent } from "../../types";
+import { rankEvents, suggestCategories, Suggestion } from "../../search";
+import { EventQuery, Genre, TheaterEvent } from "../../types";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-const GENRES = [
+const GENRES: { label: string; value: Genre | null }[] = [
   { label: "All", value: null },
   { label: "Comedy", value: "comedy" },
   { label: "Drama", value: "drama" },
@@ -31,7 +32,7 @@ export default function NearbyEventsScreen() {
 
   const [events, setEvents] = useState<TheaterEvent[]>([]);
   const [query, setQuery] = useState("");
-  const [genre, setGenre] = useState<string | null>(null);
+  const [genre, setGenre] = useState<Genre | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -96,13 +97,22 @@ export default function NearbyEventsScreen() {
     setRefreshing(false);
   };
 
-  // Search (title or venue) and genre filter
-  const q = query.toLowerCase();
-  const shown = events.filter(
-    (event) =>
-      (event.title.toLowerCase().includes(q) || (event.venue_name ?? "").toLowerCase().includes(q)) &&
-      (genre === null || event.genre === genre)
-  );
+  // Genre filter, then search. With a search, the best matches come first.
+  const searching = query.trim() !== "";
+  const inGenre = events.filter((event) => genre === null || event.genre === genre);
+  const shown = rankEvents(inGenre, query);
+
+  // When nothing matches, suggest categories that do have events.
+  const suggestions = shown.length === 0 && events.length > 0 ? suggestCategories(events, query, genre) : [];
+  const applySuggestion = (s: Suggestion) => {
+    if (s.kind === "genre") {
+      setGenre(s.genre);
+      if (s.genre !== null) setQuery("");
+    } else {
+      setQuery(s.query);
+      setGenre(null);
+    }
+  };
 
   // Split into "This week" and "Later"
   const now = Date.now();
@@ -164,15 +174,42 @@ export default function NearbyEventsScreen() {
         ) : error ? (
           <ErrorState {...describeError(error)} onRetry={() => loadEvents()} />
         ) : shown.length === 0 ? (
-          <EmptyState
-            title="Lights out"
-            message={filtersOn ? "No events match. Try a different search or filter." : "No upcoming events yet."}
-            actionLabel={filtersOn ? "Show all events" : undefined}
-            onAction={() => {
-              setQuery("");
-              setGenre(null);
-            }}
-          />
+          <View style={styles.list}>
+            <EmptyState
+              title={filtersOn ? "No matches" : "Lights out"}
+              message={
+                filtersOn
+                  ? searching
+                    ? `Nothing matches "${query.trim()}". Check the spelling or try a category below.`
+                    : "No events in this genre right now. Try another category below."
+                  : "No upcoming events yet."
+              }
+              actionLabel={filtersOn ? "Show all events" : undefined}
+              onAction={() => {
+                setQuery("");
+                setGenre(null);
+              }}
+            />
+            {suggestions.length > 0 ? (
+              <View style={styles.suggest}>
+                <Text style={styles.section}>Try instead</Text>
+                <View style={styles.suggestRow}>
+                  {suggestions.map((s) => (
+                    <Chip key={s.label} label={s.label} onPress={() => applySuggestion(s)} />
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </View>
+        ) : searching ? (
+          <View style={styles.list}>
+            <Text style={styles.section} accessibilityLiveRegion="polite">
+              {shown.length === 1 ? "1 result" : `${shown.length} results`}, best match first
+            </Text>
+            {shown.map((event) => (
+              <EventCard key={event.id} event={event} onPress={() => openEvent(event)} />
+            ))}
+          </View>
         ) : (
           <>
             {soon.length > 0 ? (
@@ -209,4 +246,6 @@ const makeStyles = (c: ThemeColors) =>
     chips: { gap: space.sm, paddingHorizontal: space.xl },
     list: { gap: space.md },
     section: { fontFamily: fonts.semibold, fontSize: 15, color: c.textMuted, marginTop: space.xs },
+    suggest: { gap: space.sm },
+    suggestRow: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   });
