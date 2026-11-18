@@ -355,6 +355,8 @@ def edit_user_profile(user_id: int, updates: UserProfileUpdate):
 
     return profile
 
+MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5 MB
+
 @app.post("/upload/image")
 def upload_event_image(file: UploadFile = File(...)):
     if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
@@ -363,7 +365,16 @@ def upload_event_image(file: UploadFile = File(...)):
             detail="Only JPG, PNG, and WebP images are allowed."
         )
 
+    image_data = file.file.read(MAX_UPLOAD_SIZE + 1)
+
+    if len(image_data) > MAX_UPLOAD_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="Image must be 5 MB or smaller."
+        )
+
     try:
+        file.file.seek(0)
         image_url = upload_image(file.file)
         return {"url": image_url}
     except Exception:
