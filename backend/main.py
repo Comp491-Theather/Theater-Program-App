@@ -65,6 +65,7 @@ class EventIn(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
     is_paid: bool = False
+    image_url: str | None = None
 
 
 class EventOut(EventIn):
@@ -91,9 +92,9 @@ def save_event(event: EventOut) -> None:
             """
             INSERT INTO events (
                 title, description, event_type, genre,
-                starts_at, venue_name, lat, lon, is_paid, created_at
+                starts_at, venue_name, lat, lon, is_paid, image_url, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 event.title,
@@ -105,6 +106,7 @@ def save_event(event: EventOut) -> None:
                 event.lat,
                 event.lon,
                 int(event.is_paid),
+                event.image_url,
                 event.created_at.isoformat(),
             ),
         )
@@ -145,6 +147,7 @@ def get_all_events() -> list[EventOut]:
                     lat=row["lat"],
                     lon=row["lon"],
                     is_paid=bool(row["is_paid"]),
+                    image_url=row["image_url"],
                     created_at=datetime.fromisoformat(row["created_at"]),
                 )
             )
@@ -307,6 +310,7 @@ def get_event(event_id: int) -> EventOut:
             lat=row["lat"],
             lon=row["lon"],
             is_paid=bool(row["is_paid"]),
+            image_url=row["image_url"],
             created_at=datetime.fromisoformat(row["created_at"]),
         )
         
