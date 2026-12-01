@@ -1,15 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
-import * as Location from "expo-location";
+import { Image } from "expo-image";
+import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { ApiError, createEvent, describeError } from "../../api";
+import { ApiError, createEvent, describeError, uploadImage } from "../../api";
+import { AddressField } from "../../components/address-field";
 import { Button } from "../../components/button";
 import { Chip } from "../../components/chip";
 import { Dropdown } from "../../components/dropdown";
 import { TextField } from "../../components/text-field";
+import { MAX_IMAGE_BYTES } from "../../config";
+import { Place, searchPlaces } from "../../geocode";
 import { fonts, radius, space, ThemeColors } from "../../theme";
 import { useTheme, useThemedStyles } from "../../theme-context";
 import { EventType, Genre } from "../../types";
@@ -41,8 +45,10 @@ const HALF_OPTIONS = [
   { label: "PM", value: "PM" as const },
 ];
 
-type Coords = { lat: number; lon: number };
-type Errors = Partial<Record<"title" | "type" | "date" | "time" | "location" | "form", string>>;
+type Photo = { uri: string; mimeType: string };
+type Errors = Partial<Record<"title" | "type" | "date" | "time" | "location" | "photo" | "form", string>>;
+
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 // The post event form (AUD-35).
 export default function PostScreen() {
@@ -57,15 +63,15 @@ export default function PostScreen() {
   const [minute, setMinute] = useState(0);
   const [half, setHalf] = useState<"AM" | "PM">("PM");
   const [venue, setVenue] = useState("");
-  const [address, setAddress] = useState("");
-  const [here, setHere] = useState<Coords | null>(null); // set by "Use my current location"
-  const [locating, setLocating] = useState(false);
+  const [addressText, setAddressText] = useState("");
+  const [place, setPlace] = useState<Place | null>(null);
   const [isPaid, setIsPaid] = useState(false);
   const [description, setDescription] = useState("");
+  const [photo, setPhoto] = useState<Photo | null>(null);
 
   const [errors, setErrors] = useState<Errors>({});
   const [submitError, setSubmitError] = useState<unknown>(null);
-  const [posting, setPosting] = useState(false);
+  const [posting, setPosting] = useState<false | "uploading" | "posting">(false);
 
   // Hide a field's error as soon as the person changes that field.
   const clear = (field: keyof Errors) => setErrors((e) => (e[field] ? { ...e, [field]: undefined } : e));
@@ -80,31 +86,44 @@ export default function PostScreen() {
     setMinute(0);
     setHalf("PM");
     setVenue("");
-    setAddress("");
-    setHere(null);
+    setAddressText("");
+    setPlace(null);
     setIsPaid(false);
     setDescription("");
+    setPhoto(null);
     setErrors({});
     setSubmitError(null);
   };
 
-  const pickCurrentLocation = async () => {
-    setLocating(true);
-    setErrors((e) => ({ ...e, location: undefined }));
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
-        setErrors((e) => ({ ...e, location: "Location is off. Type an address instead." }));
-        return;
-      }
-      const pos = await Location.getCurrentPositionAsync();
-      setHere({ lat: pos.coords.latitude, lon: pos.coords.longitude });
-      setAddress("");
-    } catch {
-      setErrors((e) => ({ ...e, location: "Couldn't get your location. Type an address instead." }));
-    } finally {
-      setLocating(false);
+  // Picking a theater from the list fills in the venue name too.
+  const choosePlace = (p: Place | null) => {
+    setPlace(p);
+    clear("location");
+    if (p?.name && venue.trim() === "") setVenue(p.name);
+  };
+
+  // Pick a photo from the phone's library. It's uploaded when you post.
+  const pickPhoto = async () => {
+    clear("photo");
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ["images"],
+      allowsEditing: true,
+      aspect: [16, 9],
+      quality: 0.8,
+    });
+    if (result.canceled) return;
+
+    const asset = result.assets[0];
+    const mimeType = asset.mimeType ?? "image/jpeg";
+    if (!PHOTO_TYPES.includes(mimeType)) {
+      setErrors((e) => ({ ...e, photo: "Use a JPG, PNG or WebP photo." }));
+      return;
     }
+    if (asset.fileSize && asset.fileSize > MAX_IMAGE_BYTES) {
+      setErrors((e) => ({ ...e, photo: "That photo is too big. Pick one that's 5 MB or smaller." }));
+      return;
+    }
+    setPhoto({ uri: asset.uri, mimeType });
   };
 
   const submit = async () => {
@@ -116,7 +135,7 @@ export default function PostScreen() {
     if (!eventType) found.type = "Pick what kind of event this is.";
     if (!day) found.date = "Pick a date.";
     const clock = toClock(hour, minute, half);
-    if (!here && address.trim() === "") found.location = "Add an address, or use your current location.";
+    if (!place && addressText.trim() === "") found.location = "Add an address, or use your current location.";
 
     let startsAt: Date | null = null;
     if (day) {
@@ -127,19 +146,38 @@ export default function PostScreen() {
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
-    setPosting(true);
+    setPosting("posting");
     try {
-      // 2. Turn the address into map coordinates, unless we already have them.
-      let coords = here;
+      // 2. If an address was typed but not picked from the list, use the top match.
+      let coords = place;
       if (!coords) {
-        coords = await findAddress(address.trim());
-        if (!coords) {
-          setErrors({ location: "Couldn't find that address. Check it, or use your current location." });
+        const [best] = await searchPlaces(addressText);
+        if (!best) {
+          setErrors({ location: "We couldn't find that address. Pick one from the list, or use your current location." });
           return;
         }
+        coords = best;
+        setPlace(best);
       }
 
-      // 3. Send it. toISOString() includes the timezone, which the backend needs.
+      // 3. Upload the photo, if there is one.
+      let imageUrl: string | null = null;
+      if (photo) {
+        setPosting("uploading");
+        try {
+          imageUrl = await uploadImage(photo.uri, photo.mimeType);
+        } catch (err) {
+          const message =
+            err instanceof ApiError && err.kind === "invalid"
+              ? err.message
+              : "Couldn't upload the photo. Try again, or remove it to post without one.";
+          setErrors({ photo: message });
+          return;
+        }
+        setPosting("posting");
+      }
+
+      // 4. Send it. toISOString() includes the timezone, which the backend needs.
       const created = await createEvent({
         title: title.trim(),
         event_type: eventType!,
@@ -150,9 +188,10 @@ export default function PostScreen() {
         lon: coords.lon,
         is_paid: isPaid,
         description: description.trim() || null,
+        image_url: imageUrl,
       });
 
-      // 4. Clear the form and show the new event.
+      // 5. Clear the form and show the new event.
       reset();
       router.push({ pathname: "/event/[id]", params: { id: String(created.id) } });
     } catch (err) {
@@ -268,6 +307,18 @@ export default function PostScreen() {
             {errors.time ? <Text style={styles.error}>{errors.time}</Text> : null}
           </View>
 
+          <AddressField
+            label="Where is it?"
+            query={addressText}
+            onQueryChange={(v) => {
+              setAddressText(v);
+              clear("location");
+            }}
+            place={place}
+            onPlaceChange={choosePlace}
+            error={errors.location}
+          />
+
           <TextField
             label="Venue name (optional)"
             placeholder="Hollywood Playhouse"
@@ -275,46 +326,51 @@ export default function PostScreen() {
             onChangeText={setVenue}
           />
 
-          <View style={styles.group}>
-            {here ? (
-              <View style={styles.hereBox}>
-                <Ionicons name="navigate" size={18} style={styles.hereIcon} />
-                <Text style={styles.hereText}>Using your current location</Text>
-                <Pressable accessibilityRole="button" onPress={() => setHere(null)} hitSlop={8}>
-                  <Text style={styles.link}>Change</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <>
-                <TextField
-                  label="Address"
-                  placeholder="1234 Main St, Los Angeles, CA"
-                  value={address}
-                  onChangeText={(v) => {
-                    setAddress(v);
-                    clear("location");
-                  }}
-                  textContentType="fullStreetAddress"
-                  error={errors.location}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={pickCurrentLocation}
-                  disabled={locating}
-                  style={styles.hereButton}
-                  hitSlop={6}
-                >
-                  <Ionicons name="navigate-outline" size={16} style={styles.linkIcon} />
-                  <Text style={styles.link}>{locating ? "Finding you…" : "Use my current location"}</Text>
-                </Pressable>
-              </>
-            )}
-          </View>
-
           <ChoiceGroup label="Cost">
             <Chip label="Free" selected={!isPaid} onPress={() => setIsPaid(false)} />
             <Chip label="Paid" selected={isPaid} onPress={() => setIsPaid(true)} />
           </ChoiceGroup>
+
+          <View style={styles.group}>
+            <Text style={styles.label}>Photo (optional)</Text>
+            {photo ? (
+              <View style={styles.photoWrap}>
+                <Image
+                  source={{ uri: photo.uri }}
+                  style={styles.photo}
+                  contentFit="cover"
+                  accessibilityLabel="Photo for this event"
+                />
+                <View style={styles.photoActions}>
+                  <Pressable accessibilityRole="button" onPress={pickPhoto} hitSlop={8}>
+                    <Text style={styles.link}>Change photo</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setPhoto(null);
+                      clear("photo");
+                    }}
+                    hitSlop={8}
+                  >
+                    <Text style={styles.link}>Remove</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add a photo"
+                onPress={pickPhoto}
+                style={({ pressed }) => [styles.photoPicker, errors.photo && styles.photoPickerError, pressed && styles.pressed]}
+              >
+                <Ionicons name="image-outline" size={28} style={styles.photoIcon} />
+                <Text style={styles.photoPickerTitle}>Add a photo</Text>
+                <Text style={styles.photoPickerHint}>A poster or stage shot. JPG, PNG or WebP, up to 5 MB.</Text>
+              </Pressable>
+            )}
+            {errors.photo ? <Text style={styles.error}>{errors.photo}</Text> : null}
+          </View>
 
           <TextField
             label="Details (optional)"
@@ -332,7 +388,11 @@ export default function PostScreen() {
             <Text style={styles.error}>Fix the highlighted fields above.</Text>
           ) : null}
 
-          <Button title={posting ? "Posting…" : "Post event"} onPress={submit} disabled={posting} />
+          <Button
+            title={posting === "uploading" ? "Uploading photo…" : posting ? "Posting…" : "Post event"}
+            onPress={submit}
+            disabled={Boolean(posting)}
+          />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -398,16 +458,6 @@ function toClock(hour: number, minute: number, half: "AM" | "PM"): { hours: numb
   return { hours, minutes: minute };
 }
 
-// Address -> map coordinates, using the phone's built-in maps lookup.
-async function findAddress(address: string): Promise<Coords | null> {
-  try {
-    const [first] = await Location.geocodeAsync(address);
-    return first ? { lat: first.latitude, lon: first.longitude } : null;
-  } catch {
-    return null; // e.g. no internet, or running in a browser where lookup isn't available
-  }
-}
-
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
@@ -447,20 +497,26 @@ const makeStyles = (c: ThemeColors) =>
     dayWeekday: { fontFamily: fonts.medium, fontSize: 11, color: c.textMuted },
     dayTextSelected: { color: c.onAccent },
 
-    hereButton: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", minHeight: 32 },
     link: { fontFamily: fonts.semibold, fontSize: 14, color: c.text, textDecorationLine: "underline" },
-    linkIcon: { color: c.text },
-    hereBox: {
-      flexDirection: "row",
+    pressed: { opacity: 0.85 },
+
+    photoPicker: {
       alignItems: "center",
-      gap: space.sm,
-      padding: space.md,
-      minHeight: 48,
+      justifyContent: "center",
+      gap: 4,
+      paddingVertical: space.xl,
+      paddingHorizontal: space.lg,
       borderRadius: radius.md,
       borderWidth: 1.5,
-      borderColor: c.border,
+      borderStyle: "dashed",
+      borderColor: c.borderStrong,
       backgroundColor: c.card,
     },
-    hereIcon: { color: c.pin },
-    hereText: { flex: 1, fontFamily: fonts.medium, fontSize: 15, color: c.text },
+    photoPickerError: { borderColor: c.error },
+    photoIcon: { color: c.textMuted },
+    photoPickerTitle: { fontFamily: fonts.semibold, fontSize: 15, color: c.text },
+    photoPickerHint: { fontFamily: fonts.regular, fontSize: 13, color: c.textMuted, textAlign: "center" },
+    photoWrap: { gap: space.sm },
+    photo: { width: "100%", aspectRatio: 16 / 9, borderRadius: radius.md, backgroundColor: c.skeleton },
+    photoActions: { flexDirection: "row", gap: space.lg },
   });

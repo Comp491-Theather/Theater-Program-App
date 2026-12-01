@@ -16,6 +16,7 @@ export type TheaterEvent = {
   lat: number;
   lon: number;
   is_paid: boolean;
+  image_url: string | null; // photo on Cloudinary, if the poster added one
   created_at: string;
   distance_km: number | null; // only set when you send your location
 };
@@ -41,6 +42,7 @@ export type NewEvent = {
   lat: number;
   lon: number;
   is_paid?: boolean;
+  image_url?: string | null; // from uploadImage()
 };
 
 // A user's profile (backend/Models/user.py).

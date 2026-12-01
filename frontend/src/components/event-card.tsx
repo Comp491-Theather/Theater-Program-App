@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { fonts, radius, ThemeColors } from "../theme";
@@ -69,6 +70,10 @@ export function EventCard({ event, onPress }: EventCardProps) {
         </Text>
         <Text style={text.secondary}>{extra}</Text>
       </View>
+
+      {event.image_url ? (
+        <Image source={{ uri: event.image_url }} style={styles.thumb} contentFit="cover" transition={150} />
+      ) : null}
     </Pressable>
   );
 }
@@ -124,6 +129,14 @@ const makeStyles = (c: ThemeColors) =>
 
     body: { flex: 1, paddingVertical: 13, paddingHorizontal: 14, gap: 4 },
     title: { fontFamily: fonts.bold, fontSize: 17, color: c.text },
+    thumb: {
+      width: 64,
+      height: 64,
+      alignSelf: "center",
+      marginRight: 14,
+      borderRadius: 10,
+      backgroundColor: c.skeleton,
+    },
 
     tag: { alignSelf: "flex-start", borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
     auditionTag: { backgroundColor: c.audition },

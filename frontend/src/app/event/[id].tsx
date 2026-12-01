@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -89,6 +90,16 @@ function EventDetails({ event, distanceKm }: { event: TheaterEvent; distanceKm: 
 
   return (
     <View style={styles.content}>
+      {event.image_url ? (
+        <Image
+          source={{ uri: event.image_url }}
+          style={styles.photo}
+          contentFit="cover"
+          transition={200}
+          accessibilityLabel={`Photo for ${event.title}`}
+        />
+      ) : null}
+
       {/* The ticket: date stub on the left, time on the right */}
       <View style={styles.ticket}>
         <View style={styles.stub}>
@@ -188,6 +199,7 @@ const makeStyles = (c: ThemeColors) =>
 
     page: { padding: space.xl, paddingTop: space.lg, width: "100%", maxWidth: 600, alignSelf: "center" },
     content: { gap: space.lg },
+    photo: { width: "100%", aspectRatio: 16 / 9, borderRadius: radius.card, backgroundColor: c.skeleton },
 
     ticket: {
       flexDirection: "row",

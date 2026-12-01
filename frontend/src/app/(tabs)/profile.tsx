@@ -1,32 +1,246 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { EmptyState } from "../../components/empty-state";
+import { ApiError, describeError, getProfile, updateProfile } from "../../api";
+import { Button } from "../../components/button";
+import { ErrorState } from "../../components/error-state";
+import { SkeletonCard } from "../../components/skeleton-card";
+import { TagInput } from "../../components/tag-input";
+import { TextField } from "../../components/text-field";
+import { CURRENT_USER_ID } from "../../config";
 import { fonts, radius, space, ThemeColors, ThemeName, THEMES } from "../../theme";
 import { useTheme, useThemedStyles } from "../../theme-context";
+import { UserProfile, UserProfileUpdate } from "../../types";
 
 const THEME_NAMES = Object.keys(THEMES) as ThemeName[];
 
+const SKILL_IDEAS = ["Acting", "Singing", "Dancing", "Improv", "Stage combat", "Lighting", "Sound", "Set design"];
+const INTEREST_IDEAS = ["Lead roles", "Ensemble", "Musicals", "Comedy", "Directing", "Backstage crew"];
+
+// The Profile tab (AUD-39): your profile, an editor for it, and the theme.
 export default function ProfileScreen() {
   const { text } = useTheme();
   const styles = useThemedStyles(makeStyles);
 
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [editing, setEditing] = useState(false);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setProfile(await getProfile(CURRENT_USER_ID));
+    } catch (err) {
+      setError(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.page}>
-        <Text style={text.title}>Profile</Text>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+          <Text style={text.title}>{editing ? "Edit profile" : "Profile"}</Text>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Theme</Text>
-          <ThemeDropdown />
-        </View>
+          {error ? (
+            <ErrorState {...describeError(error)} onRetry={load} />
+          ) : !profile ? (
+            <SkeletonCard />
+          ) : editing ? (
+            <ProfileForm
+              profile={profile}
+              onCancel={() => setEditing(false)}
+              onSaved={(saved) => {
+                setProfile(saved);
+                setEditing(false);
+              }}
+            />
+          ) : (
+            <ProfileView profile={profile} onEdit={() => setEditing(true)} />
+          )}
 
-        <EmptyState title="More coming soon" message="Your saved events and audition resume will live here." />
-      </ScrollView>
+          {editing ? null : (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Theme</Text>
+              <ThemeDropdown />
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
+}
+
+// Your profile as other people would see it.
+function ProfileView({ profile, onEdit }: { profile: UserProfile; onEdit: () => void }) {
+  const { colors, text } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+
+  return (
+    <View style={styles.content}>
+      <View style={styles.card}>
+        <View style={styles.cardTop}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initials(profile.name)}</Text>
+          </View>
+          <View style={styles.flex}>
+            <Text style={styles.name} accessibilityRole="header">
+              {profile.name}
+            </Text>
+            <View style={styles.locationRow}>
+              <Ionicons name="location-outline" size={16} color={colors.pin} />
+              <Text style={profile.home_location ? text.secondary : styles.muted}>
+                {profile.home_location ?? "No home location yet"}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <TagList title="Skills" tags={profile.skills} empty="Add what you can do, like singing or lighting." />
+        <TagList title="Interested in" tags={profile.interests} empty="Add the kinds of roles you're looking for." />
+
+        <Button title="Edit profile" variant="secondary" onPress={onEdit} />
+      </View>
+    </View>
+  );
+}
+
+function TagList({ title, tags, empty }: { title: string; tags: string[]; empty: string }) {
+  const styles = useThemedStyles(makeStyles);
+  return (
+    <View style={styles.tagGroup}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {tags.length === 0 ? (
+        <Text style={styles.muted}>{empty}</Text>
+      ) : (
+        <View style={styles.tags}>
+          {tags.map((tag) => (
+            <View key={tag} style={styles.tag}>
+              <Text style={styles.tagLabel}>{tag}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+// The editor. Only the fields you changed are sent to the server.
+function ProfileForm({
+  profile,
+  onCancel,
+  onSaved,
+}: {
+  profile: UserProfile;
+  onCancel: () => void;
+  onSaved: (profile: UserProfile) => void;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  const [name, setName] = useState(profile.name);
+  const [home, setHome] = useState(profile.home_location ?? "");
+  const [skills, setSkills] = useState(profile.skills);
+  const [interests, setInterests] = useState(profile.interests);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+
+  const changes: UserProfileUpdate = {};
+  if (name.trim() !== profile.name) changes.name = name.trim();
+  if (home.trim() !== (profile.home_location ?? "")) changes.home_location = home.trim() || null;
+  if (!sameList(skills, profile.skills)) changes.skills = skills;
+  if (!sameList(interests, profile.interests)) changes.interests = interests;
+  const changed = Object.keys(changes).length > 0;
+
+  const save = async () => {
+    setSaveError(null);
+    if (name.trim() === "") {
+      setNameError("Your name can't be empty.");
+      return;
+    }
+    if (!changed) {
+      onCancel();
+      return;
+    }
+
+    setSaving(true);
+    try {
+      onSaved(await updateProfile(profile.id, changes));
+    } catch (err) {
+      setSaveError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const problem =
+    saveError instanceof ApiError && saveError.kind === "invalid"
+      ? saveError.message
+      : saveError
+        ? `${describeError(saveError).title}. ${describeError(saveError).message}`
+        : null;
+
+  return (
+    <View style={styles.content}>
+      <TextField
+        label="Name"
+        value={name}
+        onChangeText={(v) => {
+          setName(v);
+          setNameError(null);
+        }}
+        textContentType="name"
+        autoComplete="name"
+        maxLength={100}
+        error={nameError}
+      />
+      <TextField
+        label="Home location (optional)"
+        placeholder="Los Angeles, CA"
+        value={home}
+        onChangeText={setHome}
+        maxLength={100}
+      />
+      <TagInput label="Skills" placeholder="Add a skill" tags={skills} onChange={setSkills} suggestions={SKILL_IDEAS} />
+      <TagInput
+        label="Interested in"
+        placeholder="Add an interest"
+        tags={interests}
+        onChange={setInterests}
+        suggestions={INTEREST_IDEAS}
+      />
+
+      {problem ? (
+        <Text style={styles.error} accessibilityLiveRegion="polite">
+          {problem}
+        </Text>
+      ) : null}
+
+      <View style={styles.actions}>
+        <Button title="Cancel" variant="secondary" onPress={onCancel} disabled={saving} style={styles.flex} />
+        <Button
+          title={saving ? "Saving…" : "Save"}
+          onPress={save}
+          disabled={saving || !changed}
+          style={styles.flex}
+        />
+      </View>
+    </View>
+  );
+}
+
+// "John Doe" -> "JD"
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
+}
+
+function sameList(a: string[], b: string[]) {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 // A dropdown: shows the current theme, and opens a list of all themes
@@ -109,7 +323,55 @@ function ThemePreview({ name }: { name: ThemeName }) {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     safe: { flex: 1, backgroundColor: c.background },
-    page: { padding: space.xl, paddingTop: space.lg, gap: space.xl, width: "100%", maxWidth: 600, alignSelf: "center" },
+    flex: { flex: 1 },
+    page: {
+      padding: space.xl,
+      paddingTop: space.lg,
+      paddingBottom: space.xxl * 2,
+      gap: space.xl,
+      width: "100%",
+      maxWidth: 600,
+      alignSelf: "center",
+    },
+    content: { gap: space.lg },
+
+    // Profile card
+    card: {
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.card,
+      padding: space.lg,
+      gap: space.lg,
+    },
+    cardTop: { flexDirection: "row", alignItems: "center", gap: space.md },
+    avatar: {
+      width: 64,
+      height: 64,
+      borderRadius: 32,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: c.accent,
+    },
+    avatarText: { fontFamily: fonts.extrabold, fontSize: 24, color: c.onAccent },
+    name: { fontFamily: fonts.bold, fontSize: 22, color: c.text },
+    locationRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
+    muted: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, color: c.textMuted },
+    tagGroup: { gap: space.sm },
+    tags: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+    tag: {
+      minHeight: 32,
+      justifyContent: "center",
+      paddingHorizontal: 14,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: c.borderStrong,
+    },
+    tagLabel: { fontFamily: fonts.medium, fontSize: 14, color: c.text },
+
+    // Editor
+    actions: { flexDirection: "row", gap: space.md },
+    error: { fontFamily: fonts.medium, fontSize: 13, color: c.errorText },
 
     section: { gap: space.md },
     sectionTitle: { fontFamily: fonts.semibold, fontSize: 15, color: c.textMuted },
