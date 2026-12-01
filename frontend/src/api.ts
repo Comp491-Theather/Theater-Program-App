@@ -16,7 +16,7 @@ export type ApiErrorKind =
   | "offline" // couldn't reach the server at all
   | "timeout" // the server took too long
   | "not_found" // 404: the thing doesn't exist
-  | "invalid" // 400/422: the server rejected what we sent
+  | "invalid" // 400/413/422: the server rejected what we sent
   | "server" // 500s: something broke on the backend
   | "unknown";
 
@@ -97,7 +97,7 @@ function readDetail(body: unknown): string | null {
 
 function kindForStatus(status: number): ApiErrorKind {
   if (status === 404) return "not_found";
-  if (status === 400 || status === 422) return "invalid";
+  if (status === 400 || status === 413 || status === 422) return "invalid"; // 413 = photo too big
   if (status >= 500) return "server";
   return "unknown";
 }
