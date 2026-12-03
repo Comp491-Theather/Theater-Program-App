@@ -10,6 +10,7 @@ Run it:
 Then open http://127.0.0.1:8000/docs for interactive API documentation.
 """
 
+import json
 from asyncio import events
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -67,6 +68,11 @@ class EventIn(BaseModel):
     is_paid: bool = False
     image_url: str | None = None
 
+class AuditionRole(BaseModel):
+    role: str
+    role_type: str | None = None
+    required_skills: list[str] = Field(default_factory=list)
+    application_deadline: str | None = None
 
 class EventOut(EventIn):
     """What the API sends back: everything above, plus server-set fields."""
@@ -76,7 +82,7 @@ class EventOut(EventIn):
     # Only set when the request included lat/lon, so the app never has to do
     # its own distance math.
     distance_km: float | None = None
-
+    roles: list[AuditionRole] | None = None
 
 # --- storage ------------------------------------------------------------------
 
@@ -149,6 +155,7 @@ def get_all_events() -> list[EventOut]:
                     is_paid=bool(row["is_paid"]),
                     image_url=row["image_url"],
                     created_at=datetime.fromisoformat(row["created_at"]),
+                    distance_km=None,
                 )
             )
 
@@ -288,7 +295,11 @@ def list_events(
     return results
 
 
-@app.get("/events/{event_id}", response_model=EventOut)
+@app.get(
+    "/events/{event_id}",
+    response_model=EventOut,
+    response_model_exclude_unset=True
+)
 def get_event(event_id: int) -> EventOut:
     connection = get_connection()
     try:
@@ -312,8 +323,32 @@ def get_event(event_id: int) -> EventOut:
             is_paid=bool(row["is_paid"]),
             image_url=row["image_url"],
             created_at=datetime.fromisoformat(row["created_at"]),
+            distance_km=None,
         )
         
+        if row["event_type"] == "audition":
+            role_rows = connection.execute(
+                """
+                SELECT role, role_type, required_skills,
+                       application_deadline
+                FROM auditions
+                WHERE event_id = ?
+                """,
+                (event_id,)
+            ).fetchall()
+
+            event.roles = [
+                AuditionRole(
+                    role=r["role"],
+                    role_type=r["role_type"],
+                    required_skills=json.loads(
+                        r["required_skills"] or "[]"
+                    ),
+                    application_deadline=r["application_deadline"],
+                )
+                for r in role_rows
+            ]
+
         return event
     finally:
         connection.close()

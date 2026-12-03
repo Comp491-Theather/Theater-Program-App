@@ -44,6 +44,7 @@ def initialize_database():
     role_type TEXT,
     required_skills TEXT DEFAULT '[]',
     application_deadline TEXT,
+    event_id INTEGER REFERENCES events(id),
     UNIQUE(audition_name, audition_date, role, location)
 )
     ''')
@@ -57,6 +58,7 @@ def initialize_database():
         "role_type": "TEXT",
         "required_skills": "TEXT DEFAULT '[]'",
         "application_deadline": "TEXT",
+        "event_id": "INTEGER REFERENCES events(id)",
     }
 
     for column_name, column_type in new_columns.items():
