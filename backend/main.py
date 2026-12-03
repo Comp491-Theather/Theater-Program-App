@@ -11,6 +11,7 @@ Then open http://127.0.0.1:8000/docs for interactive API documentation.
 """
 
 import json
+from Services.audition_service import seed_auditions
 from asyncio import events
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -77,11 +78,16 @@ class AuditionRole(BaseModel):
 class EventOut(EventIn):
     """What the API sends back: everything above, plus server-set fields."""
 
-    id: int|None = None
+    id: int | None = None
     created_at: datetime
     # Only set when the request included lat/lon, so the app never has to do
     # its own distance math.
     distance_km: float | None = None
+
+
+class EventDetailOut(EventOut):
+    """Individual event details, including audition roles."""
+
     roles: list[AuditionRole] | None = None
 
 # --- storage ------------------------------------------------------------------
@@ -284,6 +290,7 @@ def seed() -> None:
         connection.close()
 
 seed()
+seed_auditions()
 # --- endpoints ----------------------------------------------------------------
 
 
@@ -339,11 +346,12 @@ def list_events(
 
 @app.get(
     "/events/{event_id}",
-    response_model=EventOut,
+    response_model=EventDetailOut,
     response_model_exclude_unset=True
 )
-def get_event(event_id: int) -> EventOut:
+def get_event(event_id: int) -> EventDetailOut:
     connection = get_connection()
+
     try:
         row = connection.execute(
             "SELECT * FROM events WHERE id = ?", (event_id,)
@@ -352,7 +360,7 @@ def get_event(event_id: int) -> EventOut:
         if row is None:
             raise HTTPException(status_code=404, detail="No event with that id.")
 
-        event = EventOut(
+        event = EventDetailOut(
             id=row["id"],
             title=row["title"],
             description=row["description"],
@@ -367,7 +375,7 @@ def get_event(event_id: int) -> EventOut:
             created_at=datetime.fromisoformat(row["created_at"]),
             distance_km=None,
         )
-        
+
         if row["event_type"] == "audition":
             role_rows = connection.execute(
                 """
@@ -392,12 +400,9 @@ def get_event(event_id: int) -> EventOut:
             ]
 
         return event
+
     finally:
         connection.close()
-        
-    if event is None:
-        raise HTTPException(status_code=404, detail="No event with that id.")
-    return event
 
 
 @app.post("/events", response_model=EventOut, status_code=201)
