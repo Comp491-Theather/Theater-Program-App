@@ -150,12 +150,18 @@ def initialize_database():
     cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_unique ON skills (user_id, skill_name)''')
     cursor.execute('''CREATE UNIQUE INDEX IF NOT EXISTS idx_audition_roles_unique ON audition_roles (audition_id, role_id)''')
 
-# Add image_url to existing events tables
+    # Add image_url to existing events tables
     cursor.execute("PRAGMA table_info(events)")
     columns = [column[1] for column in cursor.fetchall()]
 
     if "image_url" not in columns:
         cursor.execute("ALTER TABLE events ADD COLUMN image_url TEXT")
+
+    # Identify sample events separately from user-created events
+    if "is_sample" not in columns:
+        cursor.execute(
+            "ALTER TABLE events ADD COLUMN is_sample INTEGER NOT NULL DEFAULT 0"
+        )
 
     #save changes and close connection
     connection.commit()

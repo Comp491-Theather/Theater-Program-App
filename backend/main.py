@@ -177,58 +177,102 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def seed() -> None:
-    """Insert sample events only when the database is empty."""
+    """Refresh sample events with future dates in Los Angeles."""
 
     connection = get_connection()
 
     try:
-        # Prevent two startup processes from seeding simultaneously.
         connection.execute("BEGIN IMMEDIATE")
 
-        # Check whether events already exist.
-        existing_events = connection.execute(
-            "SELECT 1 FROM events LIMIT 1"
-        ).fetchone()
-
-        if existing_events:
-            connection.commit()
-            return
-
         samples = [
-            ("Into the Woods - Open Call", EventType.AUDITION, Genre.MUSICAL,
-             14, "Lyric Hall", 41.3083, -72.9279, True),
-            ("Our Town - Auditions", EventType.AUDITION, Genre.DRAMA,
-             21, "Hartford Stage Annex", 41.7658, -72.6734, False),
-            ("Improv Jam - Drop In", EventType.WORKSHOP, Genre.COMEDY,
-             3, "The Breakroom", 41.3120, -72.9250, False),
-            ("Stage Combat Intensive", EventType.CLASS, Genre.OTHER,
-             30, "Middletown Arts Center", 41.5500, -72.6500, False),
+            ("Into the Woods - Open Call", EventType.AUDITION,
+             Genre.MUSICAL, 14, "Hollywood Theater", 34.1016, -118.3267, True),
+
+            ("Our Town - Auditions", EventType.AUDITION,
+             Genre.DRAMA, 21, "Downtown LA Theater", 34.0407, -118.2468, False),
+
+            ("Improv Jam - Drop In", EventType.WORKSHOP,
+             Genre.COMEDY, 3, "Hollywood Comedy Studio", 34.0980, -118.3295, False),
+
+            ("Stage Combat Intensive", EventType.CLASS,
+             Genre.OTHER, 30, "Burbank Arts Studio", 34.1808, -118.3090, False),
         ]
+
+        # Identify legacy Connecticut sample events.
+        legacy_samples = [
+            ("Into the Woods - Open Call", "Lyric Hall", 41.3083, -72.9279),
+            ("Our Town - Auditions", "Hartford Stage Annex", 41.7658, -72.6734),
+            ("Improv Jam - Drop In", "The Breakroom", 41.3120, -72.9250),
+            ("Stage Combat Intensive", "Middletown Arts Center", 41.5500, -72.6500),
+        ]
+
+        connection.executemany(
+            """
+            UPDATE events
+            SET is_sample = 1
+            WHERE title = ? AND venue_name = ?
+            AND lat = ? AND lon = ?
+            """,
+            legacy_samples,
+        )
 
         now = datetime.now(UTC)
 
         for title, etype, genre, days, venue, lat, lon, paid in samples:
-            connection.execute(
+            starts_at = (now + timedelta(days=days)).isoformat()
+
+            existing = connection.execute(
                 """
-                INSERT INTO events (
-                    title, description, event_type, genre,
-                    starts_at, venue_name, lat, lon, is_paid, created_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                SELECT id FROM events
+                WHERE title = ? AND is_sample = 1
                 """,
-                (
-                    title,
-                    None,
-                    etype.value,
-                    genre.value,
-                    (now + timedelta(days=days)).isoformat(),
-                    venue,
-                    lat,
-                    lon,
-                    int(paid),
-                    now.isoformat(),
-                ),
-            )
+                (title,),
+            ).fetchone()
+
+            if existing:
+                connection.execute(
+                    """
+                    UPDATE events
+                    SET event_type = ?, genre = ?,
+                        starts_at = ?, venue_name = ?,
+                        lat = ?, lon = ?, is_paid = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        etype.value,
+                        genre.value,
+                        starts_at,
+                        venue,
+                        lat,
+                        lon,
+                        int(paid),
+                        existing["id"],
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO events (
+                        title, description, event_type, genre,
+                        starts_at, venue_name, lat, lon,
+                        is_paid, created_at, is_sample
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        title,
+                        "Sample event for demonstration.",
+                        etype.value,
+                        genre.value,
+                        starts_at,
+                        venue,
+                        lat,
+                        lon,
+                        int(paid),
+                        now.isoformat(),
+                        1,
+                    ),
+                )
 
         connection.commit()
 
@@ -239,9 +283,7 @@ def seed() -> None:
     finally:
         connection.close()
 
-
 seed()
-
 # --- endpoints ----------------------------------------------------------------
 
 
