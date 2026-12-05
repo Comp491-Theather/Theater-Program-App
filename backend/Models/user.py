@@ -1,16 +1,25 @@
 from pydantic import BaseModel, Field
 
+class CreateUserProfile(BaseModel):
+    name: str = Field(min_length=1)
+    email: str = Field(min_length=1)
+    age: int = Field(ge=0)
+    skills: list[str] = Field(default_factory=list)
+    interests: list[str] = Field(default_factory=list)
+    home_location: str | None = None
 
 class UserProfile(BaseModel):
     id: int | None = None
-    name: str = Field(min_length=1)
+    name: str
+    email: str
+    age: int
     skills: list[str] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
     home_location: str | None = None
 
 
 class UserProfileUpdate(BaseModel):
-    name: str = Field(default=None, min_length=1)
+    name: str | None = Field(default=None, min_length=1)
     skills: list[str] | None = None
     interests: list[str] | None = None
     home_location: str | None = None

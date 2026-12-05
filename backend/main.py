@@ -23,8 +23,10 @@ from Services.image_service import upload_image
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from database import get_connection, initialize_database
-from Models.user import UserProfile, UserProfileUpdate
-from Services.user_service import get_user_profile, update_user_profile
+from Models.user import UserProfile, UserProfileUpdate, CreateUserProfile
+from Models.application import CreateApplication, ApplicationStatusUpdate
+from Services.user_service import get_user_profile, update_user_profile, create_user_profile
+from Services.application_service import submit_application, get_user_applications, update_application_status
 
 app = FastAPI(title="Theater Program App API", version="0.1.0")
 initialize_database()  # ensure the database is ready before any requests are handled
@@ -92,8 +94,6 @@ class EventDetailOut(EventOut):
 
 # --- storage ------------------------------------------------------------------
 
-# Swap this for a real database later. Keeping reads and writes in one place
-# means only this section changes when that happens.
 def save_event(event: EventOut) -> None:
     """Save an event to the SQLite database."""
 
@@ -417,6 +417,11 @@ def create_event(payload: EventIn) -> EventOut:
     save_event(event)
     return event
 
+@app.post("/users/profile", response_model=UserProfile, status_code=201)
+def create_profile(payload: CreateUserProfile):
+    user_id = create_user_profile(payload)
+    return get_user_profile(user_id)
+
 @app.get("/users/{user_id}/profile", response_model=UserProfile)
 def read_user_profile(user_id: int):
     profile = get_user_profile(user_id)
@@ -468,3 +473,46 @@ def upload_event_image(file: UploadFile = File(...)):
             status_code=500,
             detail="Image upload failed."
         )
+        
+@app.post("/applications", status_code=201)
+def create_application(payload: CreateApplication):
+    application_id, error = submit_application(
+        payload.user_id,
+        payload.audition_id
+    )
+
+    if error == "User not found":
+        raise HTTPException( 
+            status_code=404,
+            detail= error
+        )
+        
+    if error == "Audition not found":
+        raise HTTPException(
+            status_code=404,
+            detail= error
+        )
+        
+    if error:
+            raise HTTPException(
+                status_code=400,
+                detail= error
+            )
+    return { "message": "Application submitted successfully", "application_id": application_id, "status": "pending" }
+      
+@app.get("/users/{user_id}/applications")
+def read_user_applications(user_id: int):
+        return get_user_applications(user_id)
+    
+@app.patch("/applications/{application_id}/status")
+def update_application(application_id: int, payload: ApplicationStatusUpdate):
+        update_successful = update_application_status(application_id, payload.status)
+        if not update_successful:
+            raise HTTPException(
+                status_code=404,
+                detail="Application not found"
+            )
+        return {"message": "Application status updated successfully",
+                "application_id": application_id,
+                "new_status": payload.status
+        }

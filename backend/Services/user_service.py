@@ -1,7 +1,42 @@
 import json
 
 from database import get_connection
-from Models.user import UserProfile, UserProfileUpdate
+from Models.user import UserProfile, CreateUserProfile, UserProfileUpdate
+
+def create_user_profile(profile: CreateUserProfile) -> int:
+    connection = get_connection()
+
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """INSERT INTO users (name, email, age, location, role_interests)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                profile.name,
+                profile.email,
+                profile.age,
+                profile.home_location,
+                json.dumps(profile.interests) if profile.interests else None
+            )
+        )
+        user_id = cursor.lastrowid
+
+        for skill in profile.skills:
+            cursor.execute(
+                """INSERT INTO skills (user_id, skill_name, skill_level)
+                   VALUES (?, ?, ?)""",
+                (user_id, skill, 0)
+            )
+
+        connection.commit()
+        return user_id
+
+    except Exception:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 def get_user_profile(user_id: int) -> UserProfile | None:
     connection = get_connection()
@@ -40,6 +75,8 @@ def get_user_profile(user_id: int) -> UserProfile | None:
         return UserProfile(
             id=user["id"],
             name=user["name"],
+            email=user["email"],
+            age=user["age"],
             skills=skills,
             interests=interests,
             home_location=user["location"]
@@ -64,7 +101,7 @@ def update_user_profile(
 
         changes = updates.model_dump(exclude_unset=True)
 
-        if "name" in changes:
+        if "name" in changes and changes["name"] is not None:
             connection.execute(
                 "UPDATE users SET name = ? WHERE id = ?",
                 (changes["name"], user_id)
