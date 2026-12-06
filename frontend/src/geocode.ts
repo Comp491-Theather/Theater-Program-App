@@ -21,6 +21,8 @@ export type Place = {
   title: string; // "6340 Santa Fe Ave" or "Pantages Theatre"
   subtitle: string; // "Huntington Park, CA 90255"
   name: string | null; // the place's own name, if it has one (e.g. a theater)
+  city: string | null; // "Glendale"
+  state: string | null; // "CA"
   lat: number;
   lon: number;
 };
@@ -57,6 +59,9 @@ function toPlace(f: PhotonFeature): Place {
     title: placeName ?? (street || city || "Unnamed place"),
     subtitle: [placeName ? street : null, city, region].filter(Boolean).join(", "),
     name: placeName,
+    // A search for a city returns the city itself, named in "name".
+    city: !street && !p.city && p.name ? p.name : (p.city ?? p.district ?? null),
+    state: state ?? null,
     lat: f.geometry.coordinates[1],
     lon: f.geometry.coordinates[0],
   };
@@ -100,7 +105,9 @@ async function phoneLookup(query: string): Promise<Place[]> {
   if (Platform.OS === "web") return [];
   try {
     const [first] = await Location.geocodeAsync(query);
-    return first ? [{ title: query, subtitle: "", name: null, lat: first.latitude, lon: first.longitude }] : [];
+    return first
+      ? [{ title: query, subtitle: "", name: null, city: null, state: null, lat: first.latitude, lon: first.longitude }]
+      : [];
   } catch {
     return [];
   }

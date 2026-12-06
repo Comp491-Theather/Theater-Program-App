@@ -7,18 +7,20 @@ type ChipProps = {
   label: string;
   selected?: boolean;
   onPress?: () => void;
+  disabled?: boolean;
 };
 
 // A small pill used for filters like genre.
-export function Chip({ label, selected = false, onPress }: ChipProps) {
+export function Chip({ label, selected = false, onPress, disabled = false }: ChipProps) {
   const styles = useThemedStyles(makeStyles);
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
       onPress={onPress}
-      style={[styles.chip, selected && styles.selected]}
+      disabled={disabled}
+      style={[styles.chip, selected && styles.selected, disabled && styles.disabled]}
     >
       <Text style={[styles.label, selected && styles.selectedLabel]}>{label}</Text>
     </Pressable>
@@ -38,4 +40,5 @@ const makeStyles = (c: ThemeColors) =>
     selected: { backgroundColor: c.text, borderColor: c.text },
     label: { fontFamily: fonts.medium, fontSize: 14, color: c.text },
     selectedLabel: { color: c.background },
+    disabled: { opacity: 0.4 },
   });
