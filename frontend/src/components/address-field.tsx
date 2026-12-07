@@ -73,7 +73,7 @@ export function AddressField({ label, query, onQueryChange, place, onPlaceChange
     setResults([]);
   };
 
-  const useCurrentLocation = async () => {
+  const pickCurrentLocation = async () => {
     setLocating(true);
     setLocationError(null);
     try {
@@ -87,6 +87,8 @@ export function AddressField({ label, query, onQueryChange, place, onPlaceChange
         title: "Your current location",
         subtitle: "",
         name: null,
+        city: null,
+        state: null,
         lat: pos.coords.latitude,
         lon: pos.coords.longitude,
       });
@@ -183,7 +185,7 @@ export function AddressField({ label, query, onQueryChange, place, onPlaceChange
 
       <Pressable
         accessibilityRole="button"
-        onPress={useCurrentLocation}
+        onPress={pickCurrentLocation}
         disabled={locating}
         style={styles.hereButton}
         hitSlop={6}
