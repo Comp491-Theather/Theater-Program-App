@@ -72,6 +72,7 @@ class EventIn(BaseModel):
     image_url: str | None = None
 
 class AuditionRole(BaseModel):
+    id: int  # send this as audition_id to POST /applications
     role: str
     role_type: str | None = None
     required_skills: list[str] = Field(default_factory=list)
@@ -379,7 +380,7 @@ def get_event(event_id: int) -> EventDetailOut:
         if row["event_type"] == "audition":
             role_rows = connection.execute(
                 """
-                SELECT role, role_type, required_skills,
+                SELECT id, role, role_type, required_skills,
                        application_deadline
                 FROM auditions
                 WHERE event_id = ?
@@ -389,6 +390,7 @@ def get_event(event_id: int) -> EventDetailOut:
 
             event.roles = [
                 AuditionRole(
+                    id=r["id"],
                     role=r["role"],
                     role_type=r["role_type"],
                     required_skills=json.loads(
