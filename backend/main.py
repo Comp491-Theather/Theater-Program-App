@@ -12,6 +12,8 @@ Then open http://127.0.0.1:8000/docs for interactive API documentation.
 
 import json
 from Services.audition_service import seed_auditions
+from fastapi import Depends
+from auth import Signup, initialize_auth, owner, register, router as auth_router
 from asyncio import events
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -30,6 +32,9 @@ from Services.application_service import submit_application, get_user_applicatio
 
 app = FastAPI(title="Theater Program App API", version="0.1.0")
 initialize_database()  # ensure the database is ready before any requests are handled
+
+initialize_auth()
+app.include_router(auth_router)
 
 # The Expo dev server runs on a different origin, so the browser needs this.
 app.add_middleware(
@@ -420,11 +425,11 @@ def create_event(payload: EventIn) -> EventOut:
     return event
 
 @app.post("/users/profile", response_model=UserProfile, status_code=201)
-def create_profile(payload: CreateUserProfile):
-    user_id = create_user_profile(payload)
+def create_profile(payload: Signup):
+    user_id = register(payload)
     return get_user_profile(user_id)
 
-@app.get("/users/{user_id}/profile", response_model=UserProfile)
+@app.get("/users/{user_id}/profile", response_model=UserProfile, dependencies=[Depends(owner)])
 def read_user_profile(user_id: int):
     profile = get_user_profile(user_id)
 
@@ -436,7 +441,7 @@ def read_user_profile(user_id: int):
 
     return profile
 
-@app.patch("/users/{user_id}/profile", response_model=UserProfile)
+@app.patch("/users/{user_id}/profile", response_model=UserProfile, dependencies=[Depends(owner)])
 def edit_user_profile(user_id: int, updates: UserProfileUpdate):
     profile = update_user_profile(user_id, updates)
 
