@@ -429,7 +429,7 @@ def create_profile(payload: Signup):
     user_id = register(payload)
     return get_user_profile(user_id)
 
-@app.get("/users/{user_id}/profile", response_model=UserProfile, dependencies=[Depends(owner)])
+@app.get("/users/{user_id}/profile", response_model=UserProfile)
 def read_user_profile(user_id: int):
     profile = get_user_profile(user_id)
 
