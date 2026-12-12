@@ -17,9 +17,5 @@ export const API_URL = findApiUrl();
 // Give up on a request after this long, so the app never hangs forever.
 export const REQUEST_TIMEOUT_MS = 10_000;
 
-// There's no login yet, so the Profile tab uses the sample user (John Doe).
-// When login is ready (AUD-9), replace this with the signed-in user's id.
-export const CURRENT_USER_ID = 1;
-
 // The backend rejects photos bigger than this (AUD-51).
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;

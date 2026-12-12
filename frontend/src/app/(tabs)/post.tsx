@@ -1,6 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -12,8 +11,8 @@ import { Button } from "../../components/button";
 import { Chip } from "../../components/chip";
 import { Dropdown } from "../../components/dropdown";
 import { TextField } from "../../components/text-field";
-import { MAX_IMAGE_BYTES } from "../../config";
 import { Place, searchPlaces } from "../../geocode";
+import { pickPhoto } from "../../photo-picker";
 import { fonts, radius, space, ThemeColors } from "../../theme";
 import { useTheme, useThemedStyles } from "../../theme-context";
 import { EventType, Genre } from "../../types";
@@ -48,7 +47,6 @@ const HALF_OPTIONS = [
 type Photo = { uri: string; mimeType: string };
 type Errors = Partial<Record<"title" | "type" | "date" | "time" | "location" | "photo" | "form", string>>;
 
-const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 // The post event form (AUD-35).
 export default function PostScreen() {
@@ -103,27 +101,11 @@ export default function PostScreen() {
   };
 
   // Pick a photo from the phone's library. It's uploaded when you post.
-  const pickPhoto = async () => {
+  const choosePhoto = async () => {
     clear("photo");
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: true,
-      aspect: [16, 9],
-      quality: 0.8,
-    });
-    if (result.canceled) return;
-
-    const asset = result.assets[0];
-    const mimeType = asset.mimeType ?? "image/jpeg";
-    if (!PHOTO_TYPES.includes(mimeType)) {
-      setErrors((e) => ({ ...e, photo: "Use a JPG, PNG or WebP photo." }));
-      return;
-    }
-    if (asset.fileSize && asset.fileSize > MAX_IMAGE_BYTES) {
-      setErrors((e) => ({ ...e, photo: "That photo is too big. Pick one that's 5 MB or smaller." }));
-      return;
-    }
-    setPhoto({ uri: asset.uri, mimeType });
+    const result = await pickPhoto([16, 9], 1280);
+    if ("photo" in result) setPhoto(result.photo);
+    else if ("error" in result) setErrors((e) => ({ ...e, photo: result.error }));
   };
 
   const submit = async () => {
@@ -167,10 +149,11 @@ export default function PostScreen() {
         try {
           imageUrl = await uploadImage(photo.uri, photo.mimeType);
         } catch (err) {
+          // Show the real reason so problems are easy to track down.
           const message =
-            err instanceof ApiError && err.kind === "invalid"
-              ? err.message
-              : "Couldn't upload the photo. Try again, or remove it to post without one.";
+            err instanceof ApiError
+              ? `Couldn't upload the photo (${err.status ?? err.kind}): ${err.message}`
+              : `Couldn't upload the photo: ${String(err)}`;
           setErrors({ photo: message });
           return;
         }
@@ -342,7 +325,7 @@ export default function PostScreen() {
                   accessibilityLabel="Photo for this event"
                 />
                 <View style={styles.photoActions}>
-                  <Pressable accessibilityRole="button" onPress={pickPhoto} hitSlop={8}>
+                  <Pressable accessibilityRole="button" onPress={choosePhoto} hitSlop={8}>
                     <Text style={styles.link}>Change photo</Text>
                   </Pressable>
                   <Pressable
@@ -361,12 +344,12 @@ export default function PostScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Add a photo"
-                onPress={pickPhoto}
+                onPress={choosePhoto}
                 style={({ pressed }) => [styles.photoPicker, errors.photo && styles.photoPickerError, pressed && styles.pressed]}
               >
                 <Ionicons name="image-outline" size={28} style={styles.photoIcon} />
                 <Text style={styles.photoPickerTitle}>Add a photo</Text>
-                <Text style={styles.photoPickerHint}>A poster or stage shot. JPG, PNG or WebP, up to 5 MB.</Text>
+                <Text style={styles.photoPickerHint}>A poster or stage shot from your photos.</Text>
               </Pressable>
             )}
             {errors.photo ? <Text style={styles.error}>{errors.photo}</Text> : null}

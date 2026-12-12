@@ -12,3 +12,8 @@ DATABASE_PATH = os.getenv(
 )
 
 AI_API_KEY = os.getenv("AI_API_KEY", "")
+
+# Which Gemini model writes the recommendation reasons. Google renames models
+# now and then; if reasons stop showing as AI, check the model list at
+# https://ai.google.dev/gemini-api/docs/models and update this in .env.
+AI_MODEL = os.getenv("AI_MODEL", "gemini-3.5-flash-lite")

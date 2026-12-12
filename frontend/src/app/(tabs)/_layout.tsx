@@ -36,6 +36,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="for-you"
+        options={{
+          title: "For you",
+          tabBarIcon: ({ color, size }) => <Ionicons name="sparkles-outline" color={color as string} size={size} />,
+        }}
+      />
+      <Tabs.Screen
         name="post"
         options={{
           title: "Post",

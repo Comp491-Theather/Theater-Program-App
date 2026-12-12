@@ -164,6 +164,11 @@ def initialize_database():
         )
 
     #save changes and close connection
+    # Profile pictures (added in December). Older databases don't have the column yet.
+    user_columns = {row[1] for row in cursor.execute("PRAGMA table_info(users)")}
+    if "avatar_url" not in user_columns:
+        cursor.execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+
     connection.commit()
     connection.close()
 

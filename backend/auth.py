@@ -54,8 +54,10 @@ def derive(password, salt):
 def register(profile: Signup):
     password = profile.password.get_secret_value()
     email = profile.email.strip().lower()
-    if not 15 <= len(password) <= 128:
-        raise HTTPException(422, "Use a password between 15 and 128 characters")
+    if (not 8 <= len(password) <= 128
+            or not any(c.isupper() for c in password)
+            or not any(c.isdigit() for c in password)):
+        raise HTTPException(422, "Use at least 8 characters, including a capital letter and a number")
     if len(email) > 320 or email.count("@") != 1 or not all(email.split("@")):
         raise HTTPException(422, "Enter an email address")
     salt = secrets.token_bytes(16)

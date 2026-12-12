@@ -5,7 +5,16 @@
 // handling live in one place, and every screen handles problems the same way.
 
 import { API_URL, REQUEST_TIMEOUT_MS } from "./config";
-import { EventQuery, NewEvent, TheaterEvent, UserProfile, UserProfileUpdate } from "./types";
+import {
+  EventQuery,
+  NewAccount,
+  NewEvent,
+  Recommendations,
+  Session,
+  TheaterEvent,
+  UserProfile,
+  UserProfileUpdate,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -17,6 +26,8 @@ export type ApiErrorKind =
   | "timeout" // the server took too long
   | "not_found" // 404: the thing doesn't exist
   | "invalid" // 400/413/422: the server rejected what we sent
+  | "unauthorized" // 401/403: not signed in, sign-in expired, or not your account
+  | "conflict" // 409: e.g. an account with that email already exists
   | "server" // 500s: something broke on the backend
   | "unknown";
 
@@ -58,6 +69,13 @@ export function describeError(error: unknown): { title: string; message: string 
         // The backend's own explanation, e.g. "An event cannot start in the past."
         message: (error as ApiError).message,
       };
+    case "unauthorized":
+      return {
+        title: "Please sign in",
+        message: "You need to be signed in to do that. If you were, your sign-in may have expired.",
+      };
+    case "conflict":
+      return { title: "Already exists", message: (error as ApiError).message };
     case "server":
       return {
         title: "Something went wrong on our end",
@@ -96,6 +114,8 @@ function readDetail(body: unknown): string | null {
 }
 
 function kindForStatus(status: number): ApiErrorKind {
+  if (status === 401 || status === 403) return "unauthorized";
+  if (status === 409) return "conflict";
   if (status === 404) return "not_found";
   if (status === 400 || status === 413 || status === 422) return "invalid"; // 413 = photo too big
   if (status >= 500) return "server";
@@ -111,10 +131,11 @@ type RequestOptions = {
   query?: Record<string, string | number | boolean | undefined | null>;
   json?: unknown; // sent as JSON
   form?: FormData; // sent as a file upload
+  token?: string | null; // sign-in token, sent as "Authorization: Bearer ..."
 };
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", query, json, form } = options;
+  const { method = "GET", query, json, form, token } = options;
 
   // Build the URL, skipping empty query values.
   const params = Object.entries(query ?? {})
@@ -132,7 +153,10 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     response = await fetch(url, {
       method,
       signal: controller.signal,
-      headers: json !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: json !== undefined ? JSON.stringify(json) : form,
     });
   } catch (error) {
@@ -191,8 +215,32 @@ export function getProfile(userId: number): Promise<UserProfile> {
 }
 
 // Send only the fields that changed.
-export function updateProfile(userId: number, updates: UserProfileUpdate): Promise<UserProfile> {
-  return request<UserProfile>(`/users/${userId}/profile`, { method: "PATCH", json: updates });
+// Only the signed-in owner can edit a profile, so this needs their token.
+export function updateProfile(userId: number, updates: UserProfileUpdate, token: string): Promise<UserProfile> {
+  return request<UserProfile>(`/users/${userId}/profile`, { method: "PATCH", json: updates, token });
+}
+
+// ---------------------------------------------------------------------------
+// Accounts (AUD-38, using Dishal's login backend)
+// ---------------------------------------------------------------------------
+
+// Creates the account. Sign in afterwards to get a token.
+export function signUp(account: NewAccount): Promise<UserProfile> {
+  return request<UserProfile>("/users/profile", { method: "POST", json: account });
+}
+
+// Returns a token that lasts 24 hours.
+export function signIn(email: string, password: string): Promise<Session> {
+  return request<Session>("/auth/login", { method: "POST", json: { email, password } });
+}
+
+export function signOut(token: string): Promise<null> {
+  return request<null>("/auth/logout", { method: "POST", token });
+}
+
+// Auditions picked for this user, best match first (AUD-40).
+export function getRecommendations(userId: number, near?: { lat: number; lon: number }): Promise<Recommendations> {
+  return request<Recommendations>(`/users/${userId}/recommendations`, { query: near ?? {} });
 }
 
 // ---------------------------------------------------------------------------
@@ -209,11 +257,40 @@ export async function uploadImage(uri: string, mimeType = "image/jpeg"): Promise
     // In the browser, the picked file has to be read into a Blob first.
     const blob = await (await fetch(uri)).blob();
     form.append("file", blob, `upload.${extension}`);
-  } else {
-    // On a phone, React Native reads the file from its uri for us.
-    form.append("file", { uri, name: `upload.${extension}`, type: mimeType } as unknown as Blob);
+    const result = await request<{ url: string }>("/upload/image", { method: "POST", form });
+    return result.url;
   }
 
-  const result = await request<{ url: string }>("/upload/image", { method: "POST", form });
+  // On a phone, React Native reads the file from its uri for us. Expo's
+  // fetch() can't send a file this way ("uri is not supported"), so phones
+  // upload with XMLHttpRequest instead, which still can.
+  form.append("file", { uri, name: `upload.${extension}`, type: mimeType } as unknown as Blob);
+  const result = await uploadWithXhr<{ url: string }>("/upload/image", form);
   return result.url;
+}
+
+const UPLOAD_TIMEOUT_MS = 60_000; // photos take longer than normal requests
+
+function uploadWithXhr<T>(path: string, form: FormData): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}${path}`);
+    xhr.timeout = UPLOAD_TIMEOUT_MS;
+    xhr.onload = () => {
+      let body: unknown = null;
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        body = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
+      else {
+        const message = readDetail(body) ?? `The server returned an error (${xhr.status}).`;
+        reject(new ApiError(kindForStatus(xhr.status), message, xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError("offline", `Couldn't reach the server at ${API_URL}.`));
+    xhr.ontimeout = () => reject(new ApiError("timeout", "The photo took too long to upload."));
+    xhr.send(form);
+  });
 }
