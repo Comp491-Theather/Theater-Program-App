@@ -29,6 +29,7 @@ from Models.user import UserProfile, UserProfileUpdate, CreateUserProfile
 from Models.application import CreateApplication, ApplicationStatusUpdate
 from Services.user_service import get_user_profile, update_user_profile, create_user_profile
 from Services.application_service import submit_application, get_user_applications, update_application_status
+from Services.recommendation_service import recommend
 
 app = FastAPI(title="Theater Program App API", version="0.1.0")
 initialize_database()  # ensure the database is ready before any requests are handled
@@ -97,6 +98,21 @@ class EventDetailOut(EventOut):
     """Individual event details, including audition roles."""
 
     roles: list[AuditionRole] | None = None
+
+
+class Recommendation(BaseModel):
+    event: EventOut
+    role: AuditionRole | None = None  # the role you match best, if the audition lists roles
+    match_level: str  # "strong" (every skill), "partial" (some skills), "general"
+    matched_skills: list[str]
+    reason: str  # one sentence on why it fits you
+
+
+class RecommendationsOut(BaseModel):
+    recommendations: list[Recommendation]
+    reason_source: str  # "ai" when Gemini picked and explained these, "basic" otherwise
+    ranked_by: str  # "ai" or "rules" (the backup point system)
+    profile_incomplete: bool  # true when the profile has no skills yet
 
 # --- storage ------------------------------------------------------------------
 
@@ -453,14 +469,18 @@ def edit_user_profile(user_id: int, updates: UserProfileUpdate):
 
     return profile
 
-MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5 MB
+MAX_UPLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
 
 @app.post("/upload/image")
 def upload_event_image(file: UploadFile = File(...)):
-    if file.content_type not in ["image/jpeg", "image/png", "image/webp"]:
+    # Phones label photos many ways (image/heic, image/jpg, or a generic
+    # application/octet-stream), so accept anything that might be a picture.
+    # Cloudinary checks it really is one below.
+    content_type = (file.content_type or "").lower()
+    if not (content_type.startswith("image/") or content_type in ("", "application/octet-stream")):
         raise HTTPException(
             status_code=400,
-            detail="Only JPG, PNG, and WebP images are allowed."
+            detail="That file isn't a picture. Choose a photo."
         )
 
     image_data = file.file.read(MAX_UPLOAD_SIZE + 1)
@@ -468,17 +488,22 @@ def upload_event_image(file: UploadFile = File(...)):
     if len(image_data) > MAX_UPLOAD_SIZE:
         raise HTTPException(
             status_code=413,
-            detail="Image must be 5 MB or smaller."
+            detail="That photo is too big. Choose one under 10 MB."
         )
 
     try:
         file.file.seek(0)
         image_url = upload_image(file.file)
         return {"url": image_url}
-    except Exception:
+    except Exception as err:
+        # Cloudinary says "Invalid image file" when it isn't really a picture.
+        if "invalid image" in str(err).lower():
+            raise HTTPException(status_code=400, detail="That file isn't a picture we can use. Try another photo.")
+        # Print the real reason in the backend terminal (bad keys, no internet, ...).
+        print(f"UPLOAD FAILED: {type(err).__name__}: {err}", flush=True)
         raise HTTPException(
             status_code=500,
-            detail="Image upload failed."
+            detail=f"Image upload failed: {str(err)[:150] or type(err).__name__}"
         )
         
 @app.post("/applications", status_code=201)
@@ -523,3 +548,49 @@ def update_application(application_id: int, payload: ApplicationStatusUpdate):
                 "application_id": application_id,
                 "new_status": payload.status
         }
+
+
+@app.get("/users/{user_id}/recommendations", response_model=RecommendationsOut)
+def read_recommendations(
+    user_id: int,
+    lat: float | None = Query(None, ge=-90, le=90),
+    lon: float | None = Query(None, ge=-180, le=180),
+    limit: int = Query(5, ge=1, le=20),
+) -> RecommendationsOut:
+    """Auditions picked for this user, best match first (AUD-23)."""
+    profile = get_user_profile(user_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    events = []
+    for event in get_all_events():
+        found = event.model_copy()
+        if lat is not None and lon is not None:
+            found.distance_km = distance_km(lat, lon, event.lat, event.lon)
+        events.append(found)
+
+    result = recommend(profile.skills, profile.interests, events, limit)
+    return RecommendationsOut(
+        recommendations=[
+            Recommendation(
+                event=m.event,
+                role=AuditionRole(
+                    id=m.role.id,
+                    role=m.role.role,
+                    role_type=m.role.role_type,
+                    required_skills=m.role.required_skills,
+                    application_deadline=m.role.application_deadline,
+                )
+                if m.role
+                else None,
+                match_level=m.level,
+                matched_skills=m.matched_skills,
+                reason=m.reason,
+            )
+            for m in result["matches"]
+        ],
+        reason_source=result["reason_source"],
+        ranked_by=result["ranked_by"],
+        profile_incomplete=result["profile_incomplete"],
+    )
+

@@ -79,7 +79,8 @@ def get_user_profile(user_id: int) -> UserProfile | None:
             age=user["age"],
             skills=skills,
             interests=interests,
-            home_location=user["location"]
+            home_location=user["location"],
+            avatar_url=user["avatar_url"] if "avatar_url" in user.keys() else None,
         )
 
     finally:
@@ -111,6 +112,12 @@ def update_user_profile(
             connection.execute(
                 "UPDATE users SET location = ? WHERE id = ?",
                 (changes["home_location"], user_id)
+            )
+
+        if "avatar_url" in changes:
+            connection.execute(
+                "UPDATE users SET avatar_url = ? WHERE id = ?",
+                (changes["avatar_url"], user_id)
             )
 
         if "interests" in changes:

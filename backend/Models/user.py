@@ -16,6 +16,7 @@ class UserProfile(BaseModel):
     skills: list[str] = Field(default_factory=list)
     interests: list[str] = Field(default_factory=list)
     home_location: str | None = None
+    avatar_url: str | None = None  # profile picture, from POST /upload/image
 
 
 class UserProfileUpdate(BaseModel):
@@ -23,3 +24,5 @@ class UserProfileUpdate(BaseModel):
     skills: list[str] | None = None
     interests: list[str] | None = None
     home_location: str | None = None
+    # A link from POST /upload/image, or null to remove the picture.
+    avatar_url: str | None = Field(default=None, max_length=500, pattern=r"^https://")

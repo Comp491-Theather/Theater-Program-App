@@ -1,16 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { ApiError, describeError, getProfile, updateProfile } from "../../api";
+import { ApiError, describeError, getProfile, updateProfile, uploadImage } from "../../api";
+import { useAuth } from "../../auth-context";
+import { Avatar } from "../../components/avatar";
 import { Button } from "../../components/button";
 import { ErrorState } from "../../components/error-state";
 import { SkeletonCard } from "../../components/skeleton-card";
 import { TagInput } from "../../components/tag-input";
 import { TextField } from "../../components/text-field";
-import { CURRENT_USER_ID } from "../../config";
 import { fonts, radius, space, ThemeColors, ThemeName, THEMES } from "../../theme";
+import { PickedPhoto, pickPhoto } from "../../photo-picker";
 import { useTheme, useThemedStyles } from "../../theme-context";
 import { UserProfile, UserProfileUpdate } from "../../types";
 
@@ -19,10 +22,12 @@ const THEME_NAMES = Object.keys(THEMES) as ThemeName[];
 const SKILL_IDEAS = ["Acting", "Singing", "Dancing", "Improv", "Stage combat", "Lighting", "Sound", "Set design"];
 const INTEREST_IDEAS = ["Lead roles", "Ensemble", "Musicals", "Comedy", "Directing", "Backstage crew"];
 
-// The Profile tab (AUD-39): your profile, an editor for it, and the theme.
+// The Profile tab (AUD-39, AUD-38): your profile, an editor for it, signing
+// in and out, and the theme.
 export default function ProfileScreen() {
   const { text } = useTheme();
   const styles = useThemedStyles(makeStyles);
+  const auth = useAuth();
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -30,14 +35,18 @@ export default function ProfileScreen() {
 
   const load = useCallback(async () => {
     setError(null);
+    setProfile(null);
+    if (auth.userId === null) return;
     try {
-      setProfile(await getProfile(CURRENT_USER_ID));
+      setProfile(await getProfile(auth.userId));
     } catch (err) {
       setError(err);
     }
-  }, []);
+  }, [auth.userId]);
 
+  // Reload whenever someone signs in or out.
   useEffect(() => {
+    setEditing(false);
     load();
   }, [load]);
 
@@ -47,7 +56,9 @@ export default function ProfileScreen() {
         <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
           <Text style={text.title}>{editing ? "Edit profile" : "Profile"}</Text>
 
-          {error ? (
+          {auth.userId === null ? (
+            <SignedOut />
+          ) : error ? (
             <ErrorState {...describeError(error)} onRetry={load} />
           ) : !profile ? (
             <SkeletonCard />
@@ -70,9 +81,34 @@ export default function ProfileScreen() {
               <ThemeDropdown />
             </View>
           )}
+
+          {auth.userId !== null && !editing ? (
+            <Button title="Sign out" variant="secondary" onPress={auth.signOut} />
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+// Shown when nobody is signed in.
+function SignedOut() {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardTop}>
+        <View style={[styles.avatar, styles.avatarEmpty]}>
+          <Ionicons name="person-outline" size={28} color={colors.textMuted} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={styles.name}>You're not signed in</Text>
+          <Text style={styles.muted}>Create a profile to save your skills and get auditions picked for you.</Text>
+        </View>
+      </View>
+      <Button title="Create account" onPress={() => router.push({ pathname: "/sign-in", params: { mode: "signup" } })} />
+      <Button title="Sign in" variant="secondary" onPress={() => router.push("/sign-in")} />
+    </View>
   );
 }
 
@@ -85,9 +121,7 @@ function ProfileView({ profile, onEdit }: { profile: UserProfile; onEdit: () => 
     <View style={styles.content}>
       <View style={styles.card}>
         <View style={styles.cardTop}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials(profile.name)}</Text>
-          </View>
+          <Avatar name={profile.name} url={profile.avatar_url} />
           <View style={styles.flex}>
             <Text style={styles.name} accessibilityRole="header">
               {profile.name}
@@ -141,10 +175,14 @@ function ProfileForm({
   onSaved: (profile: UserProfile) => void;
 }) {
   const styles = useThemedStyles(makeStyles);
+  const auth = useAuth();
   const [name, setName] = useState(profile.name);
   const [home, setHome] = useState(profile.home_location ?? "");
   const [skills, setSkills] = useState(profile.skills);
   const [interests, setInterests] = useState(profile.interests);
+  // A new picture to upload on Save, "removed", or null for no change.
+  const [photo, setPhoto] = useState<PickedPhoto | "removed" | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -154,7 +192,16 @@ function ProfileForm({
   if (home.trim() !== (profile.home_location ?? "")) changes.home_location = home.trim() || null;
   if (!sameList(skills, profile.skills)) changes.skills = skills;
   if (!sameList(interests, profile.interests)) changes.interests = interests;
-  const changed = Object.keys(changes).length > 0;
+  if (photo === "removed" && profile.avatar_url) changes.avatar_url = null;
+  const changed = Object.keys(changes).length > 0 || (photo !== null && photo !== "removed");
+  const shownPhoto = photo === "removed" ? null : photo ? photo.uri : profile.avatar_url;
+
+  const choosePhoto = async () => {
+    setPhotoError(null);
+    const result = await pickPhoto([1, 1], 800);
+    if ("photo" in result) setPhoto(result.photo);
+    else if ("error" in result) setPhotoError(result.error);
+  };
 
   const save = async () => {
     setSaveError(null);
@@ -167,10 +214,33 @@ function ProfileForm({
       return;
     }
 
+    if (!auth.token) {
+      router.push("/sign-in");
+      return;
+    }
+
     setSaving(true);
     try {
-      onSaved(await updateProfile(profile.id, changes));
+      if (photo && photo !== "removed") {
+        try {
+          changes.avatar_url = await uploadImage(photo.uri, photo.mimeType);
+        } catch (err) {
+          // Show the real reason so problems are easy to track down.
+          setPhotoError(
+            err instanceof ApiError
+              ? `Couldn't upload the photo (${err.status ?? err.kind}): ${err.message}`
+              : `Couldn't upload the photo: ${String(err)}`,
+          );
+          return;
+        }
+      }
+      onSaved(await updateProfile(profile.id, changes, auth.token));
     } catch (err) {
+      // Sign-in expired: forget it and ask them to sign in again.
+      if (err instanceof ApiError && err.kind === "unauthorized") {
+        await auth.forget();
+        router.push("/sign-in");
+      }
       setSaveError(err);
     } finally {
       setSaving(false);
@@ -186,6 +256,33 @@ function ProfileForm({
 
   return (
     <View style={styles.content}>
+      <View style={styles.photoRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Change profile picture" onPress={choosePhoto}>
+          <Avatar name={name || profile.name} url={shownPhoto} size={88} />
+          <View style={styles.cameraBadge}>
+            <Ionicons name="camera" size={16} color={styles.cameraIcon.color} />
+          </View>
+        </Pressable>
+        <View style={styles.photoActions}>
+          <Pressable accessibilityRole="button" onPress={choosePhoto} hitSlop={8}>
+            <Text style={styles.link}>{shownPhoto ? "Change photo" : "Add a photo"}</Text>
+          </Pressable>
+          {shownPhoto ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setPhoto("removed");
+                setPhotoError(null);
+              }}
+              hitSlop={8}
+            >
+              <Text style={styles.linkMuted}>Remove</Text>
+            </Pressable>
+          ) : null}
+          {photoError ? <Text style={styles.error}>{photoError}</Text> : null}
+        </View>
+      </View>
+
       <TextField
         label="Name"
         value={name}
@@ -223,7 +320,7 @@ function ProfileForm({
       <View style={styles.actions}>
         <Button title="Cancel" variant="secondary" onPress={onCancel} disabled={saving} style={styles.flex} />
         <Button
-          title={saving ? "Saving…" : "Save"}
+          title={saving ? (photo && photo !== "removed" ? "Uploading photo…" : "Saving…") : "Save"}
           onPress={save}
           disabled={saving || !changed}
           style={styles.flex}
@@ -231,12 +328,6 @@ function ProfileForm({
       </View>
     </View>
   );
-}
-
-// "John Doe" -> "JD"
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
 
 function sameList(a: string[], b: string[]) {
@@ -353,6 +444,25 @@ const makeStyles = (c: ThemeColors) =>
       justifyContent: "center",
       backgroundColor: c.accent,
     },
+    photoRow: { flexDirection: "row", alignItems: "center", gap: space.lg },
+    photoActions: { flex: 1, gap: space.sm },
+    cameraBadge: {
+      position: "absolute",
+      right: -2,
+      bottom: -2,
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: c.primary,
+      borderWidth: 2,
+      borderColor: c.background,
+    },
+    cameraIcon: { color: c.onPrimary },
+    link: { fontFamily: fonts.semibold, fontSize: 15, color: c.text, textDecorationLine: "underline" },
+    linkMuted: { fontFamily: fonts.medium, fontSize: 14, color: c.textMuted, textDecorationLine: "underline" },
+    avatarEmpty: { backgroundColor: c.background, borderWidth: 1.5, borderColor: c.border },
     avatarText: { fontFamily: fonts.extrabold, fontSize: 24, color: c.onAccent },
     name: { fontFamily: fonts.bold, fontSize: 22, color: c.text },
     locationRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
